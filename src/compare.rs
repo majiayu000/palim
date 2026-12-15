@@ -133,6 +133,7 @@ pub fn compare(
         },
         units: 0,
         equal_units: 0,
+        origin: None,
     };
     context.node("", Some(left), Some(right), true)?;
     if context.units != 0 {
@@ -146,8 +147,20 @@ struct Context<'a> {
     report: CompareReport,
     units: usize,
     equal_units: usize,
+    // Target and original pointer of the innermost repositioned array item.
+    // Callbacks still see target paths; removals and move sources need the original.
+    origin: Option<(String, String)>,
 }
 impl Context<'_> {
+    fn original_path(&self, path: &str) -> String {
+        if let Some((target, source)) = &self.origin {
+            // Only descendants are visited while this mapping is active.
+            debug_assert!(path.starts_with(target));
+            format!("{source}{}", &path[target.len()..])
+        } else {
+            path.to_owned()
+        }
+    }
     fn visit(&mut self, path: &str) -> Result<(), Error> {
         self.spend(path, 1)
     }
@@ -193,7 +206,11 @@ impl Context<'_> {
             } else {
                 self.change_allowed(path)?;
                 self.report.differences.push(Difference {
-                    path: path.to_owned(),
+                    path: if right.is_none() {
+                        self.original_path(path)
+                    } else {
+                        path.to_owned()
+                    },
                     left: left.cloned(),
                     right: right.cloned(),
                 });
@@ -216,7 +233,7 @@ impl Context<'_> {
         left: Option<&Value>,
         right: Option<&Value>,
         record: bool,
-        moved_from: Option<&str>,
+        shifted: Option<(&str, bool)>,
     ) -> Result<bool, Error> {
         self.visit(path)?;
         if self
@@ -227,18 +244,31 @@ impl Context<'_> {
         {
             return Ok(true);
         }
-        if let Some(from) = moved_from {
-            if !record {
-                return Ok(false);
-            }
+        let Some((from, report_move)) = shifted else {
+            return self.node_body(path, left, right, record);
+        };
+        if !record {
+            return if report_move {
+                Ok(false)
+            } else {
+                self.node_body(path, left, right, false)
+            };
+        }
+        let source = self.original_path(from);
+        if report_move {
             self.change_allowed(path)?;
             self.report.moves.push(ArrayMove {
-                from: from.to_owned(),
+                from: source.clone(),
                 path: path.to_owned(),
             });
             self.units += 1;
         }
-        Ok(self.node_body(path, left, right, record)? && moved_from.is_none())
+        // An unordered parent suppresses its own move but not the original
+        // coordinates of removed keys or ordered moves inside that parent.
+        let outer = self.origin.replace((path.to_owned(), source));
+        let equal = self.node_body(path, left, right, record);
+        self.origin = outer;
+        Ok(equal? && !report_move)
     }
     fn node_body(
         &mut self,
@@ -343,13 +373,13 @@ impl Context<'_> {
             let target_path = pointer(path, j);
             if let Some(i) = old {
                 used_left[i] = true;
-                let source_path = (!unordered && i != j).then(|| pointer(path, i));
+                let source_path = (i != j && (record || !unordered)).then(|| pointer(path, i));
                 equal &= self.node_moving(
                     &target_path,
                     Some(&a[i]),
                     Some(&b[j]),
                     record,
-                    source_path.as_deref(),
+                    source_path.as_deref().map(|from| (from, !unordered)),
                 )?;
             } else {
                 equal &= self.node(&target_path, None, Some(&b[j]), record)?;
