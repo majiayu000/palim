@@ -172,9 +172,14 @@ fn decode_uri(encoded: &str, path: &str) -> Result<String, Error> {
 
 pub(crate) fn parse(text: &str, path: &str) -> Result<Vec<TextPatch>, Error> {
     let mut result = Vec::new();
-    let mut lines = text.split_terminator('\n').peekable();
+    let mut lines = text.split_inclusive('\n').peekable();
     while let Some(line) = lines.next() {
+        // Infer framing from each header. A CR just before LF in an LF
+        // hunk can be literal data, so str::lines() would lose payload.
+        let delimiter = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
         let header = line
+            .strip_suffix(delimiter)
+            .unwrap_or(line)
             .strip_prefix("@@ -")
             .and_then(|s| s.strip_suffix(" @@"))
             .ok_or_else(|| Error::new(path, "invalid text patch header"))?;
@@ -195,6 +200,10 @@ pub(crate) fn parse(text: &str, path: &str) -> Result<Vec<TextPatch>, Error> {
             let line = lines
                 .next()
                 .ok_or_else(|| Error::new(path, "missing text operation"))?;
+            let line = line
+                .strip_suffix(delimiter)
+                .or_else(|| line.strip_suffix('\n'))
+                .unwrap_or(line);
             let Some(op) = line.chars().next() else {
                 return Err(Error::new(path, "empty text patch operation"));
             };
