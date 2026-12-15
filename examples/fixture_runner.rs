@@ -4,11 +4,16 @@ use palim::{
     reverse,
 };
 use serde_json::{Value, json};
-use std::{error::Error, fs, hint::black_box, sync::Arc, time::Instant};
+use std::{error::Error, fs, hint::black_box, io, sync::Arc, time::Instant};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn run(dp: &DiffPatcher, input: &Value, mode: &str) -> Result<Value> {
-    let (a, b) = (&input["left"], &input["right"]);
+    let a = input
+        .get("left")
+        .ok_or("missing left document in fixture")?;
+    let b = input
+        .get("right")
+        .ok_or("missing right document in fixture")?;
     let delta = if mode == "apply" {
         if input["delta"].is_null() {
             None
@@ -140,12 +145,38 @@ fn run(dp: &DiffPatcher, input: &Value, mode: &str) -> Result<Value> {
     }
     Ok(output)
 }
+#[cfg(test)]
+mod fixture_fields_tests {
+    use super::*;
+
+    #[test]
+    fn missing_documents_are_not_treated_as_json_null() {
+        let dp = DiffPatcher::new(DiffOptions::default());
+        for mode in ["generate", "apply"] {
+            for (input, absent) in [
+                (json!({"right": null, "delta": null}), "left"),
+                (json!({"left": null, "delta": null}), "right"),
+            ] {
+                let result = run(&dp, &input, mode);
+                assert!(result.is_err(), "missing {absent} counted as unchanged");
+                assert!(result.unwrap_err().to_string().contains(absent));
+            }
+            let record = json!({"left": null, "right": null, "delta": null});
+            assert_eq!(run(&dp, &record, mode).unwrap()["ok"], true);
+        }
+    }
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     if args.len() != 3 || !["generate", "apply", "benchmark"].contains(&args[1].as_str()) {
-        return Err("usage: fixture_runner generate|apply|benchmark FILE".into());
+        return Err("usage: fixture_runner generate|apply|benchmark FILE|-".into());
     }
-    let data: Value = serde_json::from_slice(&fs::read(&args[2])?)?;
+    let data: Value = if args[2] == "-" {
+        serde_json::from_reader(io::stdin().lock())?
+    } else {
+        serde_json::from_slice(&fs::read(&args[2])?)?
+    };
     let inputs = data
         .as_array()
         .map_or_else(|| vec![&data], |a| a.iter().collect());
