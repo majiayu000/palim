@@ -366,7 +366,16 @@ pub fn patch_fuzzy(
     patch::apply_fuzzy(left, &delta.0, options)
 }
 /// Generate the inverse solely from the original delta; no re-diff is performed.
+///
+/// An imported root insertion has no previous document to restore. Convert it
+/// to a replacement retaining that document if later undo is required.
 pub fn reverse(delta: &Delta) -> Result<Delta, Error> {
+    if delta.0.as_array().is_some_and(|tuple| tuple.len() == 1) {
+        return Err(Error::new(
+            "",
+            "root insertion retains no previous document",
+        ));
+    }
     patch::invert(&delta.0, "").map(Delta)
 }
 /// Restore a source document by applying the inverse delta to right.
