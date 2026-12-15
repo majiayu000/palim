@@ -1707,9 +1707,9 @@ fn before_removal_path(before: &Value, path: &str, removed: Option<&str>) -> Res
         .parse::<usize>()
         .map_err(|_| Error::new(removed, "invalid removal index"))?;
     let suffix = &path[container.len() + 1..];
-    let (index, remainder) = suffix
-        .split_once('/')
-        .map_or((suffix, ""), |(index, tail)| (index, tail));
+    // Keep the separator itself: /1 and /1/ name different values.
+    // The second path selects an empty object key on the shifted item.
+    let (index, remainder) = suffix.split_at(suffix.find('/').unwrap_or(suffix.len()));
     let index = index
         .parse::<usize>()
         .map_err(|_| Error::new(path, "invalid array index"))?;
@@ -1719,12 +1719,9 @@ fn before_removal_path(before: &Value, path: &str, removed: Option<&str>) -> Res
     let index = index
         .checked_add(1)
         .ok_or_else(|| Error::new(path, "array index overflow"))?;
-    let translated = pointer(container, index);
-    Ok(if remainder.is_empty() {
-        translated
-    } else {
-        format!("{translated}/{remainder}")
-    })
+    let mut translated = pointer(container, index);
+    translated.push_str(remainder);
+    Ok(translated)
 }
 
 fn undo_add(
