@@ -168,8 +168,10 @@ mod fixture_fields_tests {
 }
 
 fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args().collect();
-    if args.len() != 3 || !["generate", "apply", "benchmark"].contains(&args[1].as_str()) {
+    let args: Vec<_> = std::env::args_os().collect();
+    // Only the mode is text. Keep the fixture path in the native OS encoding.
+    let mode = args.get(1).and_then(|arg| arg.to_str()).unwrap_or("");
+    if args.len() != 3 || !matches!(mode, "generate" | "apply" | "benchmark") {
         return Err("usage: fixture_runner generate|apply|benchmark FILE|-".into());
     }
     let data: Value = if args[2] == "-" {
@@ -187,7 +189,7 @@ fn main() -> Result<()> {
     let mut failed = false;
     let mut outputs = Vec::new();
     for input in inputs {
-        match run(&dp, input, &args[1]) {
+        match run(&dp, input, mode) {
             Ok(v) => outputs.push(v),
             Err(e) => {
                 failed = true;
