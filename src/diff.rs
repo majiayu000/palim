@@ -589,7 +589,9 @@ fn array_diff(
         }
     }
     let survivors = new_for_old.iter().map(Option::is_some).collect::<Vec<_>>();
-    if options.detect_moves {
+    // Disabling move *encoding* must not turn a matched item into a
+    // source-less addition when a filter preserves some of its fields.
+    if options.detect_moves || options.node_filter.is_some() || options.property_filter.is_some() {
         if let Some(matches) = custom {
             for (old, new) in matches {
                 old_for_new[new] = Some(old);
@@ -615,7 +617,7 @@ fn array_diff(
     let mut result = Map::new();
     result.insert("_t".into(), json!("a"));
     for (old, paired) in new_for_old.iter().enumerate() {
-        if let Some(new) = paired {
+        if let Some(new) = paired.filter(|_| options.detect_moves || survivors[old]) {
             if !survivors[old] {
                 let value = if options.include_value_on_move {
                     a[old].clone()
@@ -659,6 +661,17 @@ fn array_diff(
             options
         };
         if let Some(old) = paired {
+            if !options.detect_moves && !survivors[*old] {
+                // Emit a remove/add pair, but compute the added item using
+                // the same source and descendant filters as a move.
+                let value =
+                    match node_unfiltered(&a[*old], &b[new], child_options, &pointer(path, new))? {
+                        Some(change) => crate::patch::apply(&a[*old], &change, true)?,
+                        None => a[*old].clone(),
+                    };
+                result.insert(new.to_string(), Value::Array(vec![value]));
+                continue;
+            }
             // node_unfiltered returns immediately for an unchanged pair.
             // Test before constructing its path; large reorders otherwise
             // allocate a pointer for every stable item. Matching and projection
