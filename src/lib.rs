@@ -1,6 +1,6 @@
 #![doc = include_str!("../README.md")]
 use serde_json::Value;
-use std::{fmt, sync::Arc};
+use std::{borrow::Cow, fmt, sync::Arc};
 mod delta;
 mod diff;
 mod export;
@@ -417,17 +417,18 @@ pub fn apply_json_patch_with_options(
     patch: &Patch,
     options: &JsonPatchApplyOptions,
 ) -> Result<Value, Error> {
-    check_standard_source(left, options)?;
-    apply_standard_checked(left.clone(), patch, options)
+    apply_standard(Cow::Borrowed(left), patch, options).map(Cow::into_owned)
 }
 /// Consume the baseline, avoiding the initial whole-document clone.
 pub fn apply_json_patch_owned(left: Value, patch: &Patch) -> Result<Value, Error> {
-    apply_standard(left, patch, &JsonPatchApplyOptions::default())
+    apply_standard(Cow::Owned(left), patch, &JsonPatchApplyOptions::default()).map(Cow::into_owned)
 }
 /// Update the caller's document only after every operation succeeds.
 pub fn apply_json_patch_in_place(left: &mut Value, patch: &Patch) -> Result<(), Error> {
-    let result = apply_json_patch(left, patch)?;
-    *left = result;
+    let options = JsonPatchApplyOptions::default();
+    if let Cow::Owned(result) = apply_standard(Cow::Borrowed(left), patch, &options)? {
+        *left = result;
+    }
     Ok(())
 }
 fn standard_error(index: usize, path: &str, message: impl fmt::Display) -> Error {
@@ -452,23 +453,22 @@ fn check_standard_source(left: &Value, options: &JsonPatchApplyOptions) -> Resul
     }
     delta::check_depth(left, options.max_depth)
 }
-fn apply_standard(
-    result: Value,
+fn apply_standard<'a>(
+    mut result: Cow<'a, Value>,
     patch: &Patch,
     options: &JsonPatchApplyOptions,
-) -> Result<Value, Error> {
+) -> Result<Cow<'a, Value>, Error> {
     check_standard_source(&result, options)?;
-    apply_standard_checked(result, patch, options)
-}
-fn apply_standard_checked(
-    mut result: Value,
-    patch: &Patch,
-    options: &JsonPatchApplyOptions,
-) -> Result<Value, Error> {
     let mut copied = 0usize;
     for (index, op) in patch.0.iter().enumerate() {
+        // Only materialize a private document when a write is needed. Leading
+        // guards can reject the baseline without copying unrelated values.
+        if let (Cow::Borrowed(source), PatchOperation::Test(test)) = (&result, op) {
+            test_standard(source, test, index, options.max_depth)?;
+            continue;
+        }
         if let (Some(limit), PatchOperation::Copy(copy)) = (options.max_copy_bytes, op) {
-            let value = copy.from.resolve(&result).map_err(|_| {
+            let value = copy.from.resolve(result.as_ref()).map_err(|_| {
                 standard_error(index, copy.path.as_str(), "\"from\" path is invalid")
             })?;
             let mut size = ByteCount(0);
@@ -485,7 +485,7 @@ fn apply_standard_checked(
                 ));
             }
         }
-        step_with_depth(&mut result, op, index, options.max_depth)?;
+        step_with_depth(result.to_mut(), op, index, options.max_depth)?;
     }
     Ok(result)
 }
