@@ -17,11 +17,12 @@ pub fn merge_patch(source: &Value, patch: &Value) -> Result<Value, Error> {
 
 /// Apply an RFC 7396 merge patch atomically to a mutable source.
 ///
-/// On error the source is unchanged. A private result is committed only after
-/// input validation and application have succeeded.
+/// On error the source is unchanged. Both inputs are validated before
+/// applying changes to the source.
 pub fn merge_patch_in_place(source: &mut Value, patch: &Value) -> Result<(), Error> {
-    let result = merge_patch(source, patch)?;
-    *source = result;
+    check_depth(source, 128)?;
+    check_depth(patch, 128)?;
+    apply(source, patch);
     Ok(())
 }
 
