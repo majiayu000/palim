@@ -522,8 +522,8 @@ fn step_with_depth(
     }
     let path = operation_path(op);
     let payload_height = match op {
-        PatchOperation::Add(op) => Some(standard_subtree_height(&op.value, max_depth)),
-        PatchOperation::Replace(op) => Some(standard_subtree_height(&op.value, max_depth)),
+        PatchOperation::Add(op) => Some(delta::measure_depth(&op.value, max_depth)),
+        PatchOperation::Replace(op) => Some(delta::measure_depth(&op.value, max_depth)),
         _ => None,
     }
     .transpose()
@@ -568,7 +568,7 @@ fn test_standard(
     max_depth: usize,
 ) -> Result<(), Error> {
     let path = test.path.as_str();
-    standard_subtree_height(&test.value, max_depth)
+    delta::measure_depth(&test.value, max_depth)
         .map_err(|error| standard_error(index, path, error.message))?;
     let current = test
         .path
@@ -594,41 +594,8 @@ fn moved_subtree_height(
     // order also handles moves into their own descendants.
     from.resolve(result)
         .ok()
-        .map(|source| standard_subtree_height(source, max_depth))
+        .map(|source| delta::measure_depth(source, max_depth))
         .transpose()
-}
-
-fn standard_subtree_height(value: &Value, limit: usize) -> Result<usize, Error> {
-    if !value.is_array() && !value.is_object() {
-        return Ok(0);
-    }
-    let mut height = 0;
-    let mut pending = vec![(value, 0)];
-    while let Some((value, depth)) = pending.pop() {
-        if !value.is_array() && !value.is_object() {
-            continue;
-        }
-        if depth >= limit {
-            return Err(Error::new("", "JSON nesting exceeds max_depth"));
-        }
-        height = height.max(depth + 1);
-        match value {
-            Value::Array(values) => pending.extend(
-                values
-                    .iter()
-                    .filter(|value| value.is_array() || value.is_object())
-                    .map(|value| (value, depth + 1)),
-            ),
-            Value::Object(values) => pending.extend(
-                values
-                    .values()
-                    .filter(|value| value.is_array() || value.is_object())
-                    .map(|value| (value, depth + 1)),
-            ),
-            _ => {}
-        }
-    }
-    Ok(height)
 }
 
 /// Mathematical JSON equality used by the standard protocol and comparison reports.

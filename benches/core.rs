@@ -449,6 +449,13 @@ fn read_only_tests(c: &mut Criterion) {
     let baseline =
         json!({"keep": "unchanged payload".repeat(65_536), "items": (0..1000).collect::<Vec<_>>()});
     let mut group = c.benchmark_group("standard/test-only");
+    let wide = Value::Array(vec![json!({}); 4096]);
+    let wide_test: json_patch::Patch =
+        serde_json::from_value(json!([{"op":"test","path":"","value":wide}])).unwrap();
+    test_json_patch(&wide, &wide_test).unwrap();
+    group.bench_function("wide-container-payload", |bencher| {
+        bencher.iter(|| test_json_patch(black_box(&wide), black_box(&wide_test)).unwrap());
+    });
     for count in [1, 1000] {
         let tests: json_patch::Patch = serde_json::from_value(json!(
             (0..count)
