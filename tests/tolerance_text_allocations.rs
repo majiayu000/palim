@@ -3,20 +3,24 @@
 use palim::{CompareOptions, compare};
 use serde_json::json;
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Counter;
-static ACTIVE: AtomicBool = AtomicBool::new(false);
-static CALLS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static CALLS: Cell<Option<usize>> = const { Cell::new(None) };
+}
 
 #[global_allocator]
 static ALLOCATOR: Counter = Counter;
 
 unsafe impl GlobalAlloc for Counter {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if ACTIVE.load(Relaxed) {
-            CALLS.fetch_add(1, Relaxed);
-        }
+        let _ = CALLS.try_with(|calls| {
+            if let Some(count) = calls.get() {
+                calls.set(Some(count + 1));
+            }
+        });
         unsafe { System.alloc(layout) }
     }
 
@@ -33,11 +37,31 @@ fn tolerant_scalar_comparison_avoids_reformatting_operands() {
         absolute_tolerance: 0.2,
         ..CompareOptions::default()
     };
-    ACTIVE.store(true, Relaxed);
+    CALLS.set(Some(0));
     let report = compare(&left, &right, &options);
-    ACTIVE.store(false, Relaxed);
+    let count = CALLS.replace(None).unwrap();
     assert!(report.unwrap().differences.is_empty());
-    let count = CALLS.load(Relaxed);
     eprintln!("{count} allocations");
     assert!(count <= 6, "{count} allocations");
+}
+
+#[test]
+fn allocations_on_other_threads_do_not_affect_the_counter() {
+    let started = AtomicBool::new(false);
+    let finished = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !started.load(Ordering::Acquire) {
+                std::hint::spin_loop();
+            }
+            std::hint::black_box(vec![1_u8; 1024]);
+            finished.store(true, Ordering::Release);
+        });
+        CALLS.set(Some(0));
+        started.store(true, Ordering::Release);
+        while !finished.load(Ordering::Acquire) {
+            std::hint::spin_loop();
+        }
+        assert_eq!(CALLS.replace(None), Some(0));
+    });
 }
