@@ -57,3 +57,60 @@ fn property_filters_compose_across_compacted_arrays() {
     assert_eq!(patch(&before, &delta).unwrap(), expected);
     assert_eq!(unpatch(&expected, &delta).unwrap(), before);
 }
+
+#[test]
+fn retained_source_rows_never_take_properties_from_a_different_row() {
+    let before = json!({"rows/~":[
+        {"id":"a", "note":"first", "pinned":1},
+        {"id":"b", "note":"second", "pinned":2}
+    ]});
+    for (excluded, retained) in [
+        ("/rows~1~0/1", before["rows/~"][1].clone()),
+        ("/rows~1~0/1/pinned", json!({"pinned":2,"note":"second"})),
+        ("/rows~1~0/0/pinned", json!({"pinned":1,"note":"first"})),
+    ] {
+        let expected = json!({"rows/~":[retained]});
+        for after in [json!({"rows/~":[]}), json!({})] {
+            for keyed in [false, true] {
+                let mut options = DiffOptions {
+                    node_filter: Some(Arc::new(move |path, _, _| path != excluded)),
+                    property_filter: Some(Arc::new(|name, _, _, _| name != "note")),
+                    ..Default::default()
+                };
+                if keyed {
+                    options.object_hash = Some(Arc::new(|v, _| v.get("id").map(Value::to_string)));
+                }
+                let engine = DiffPatcher::new(options);
+                let delta = engine.diff(&before, &after).unwrap().unwrap();
+                assert_eq!(patch(&before, &delta).unwrap(), expected);
+                assert_eq!(unpatch(&expected, &delta).unwrap(), before);
+                let standard = engine
+                    .diff_json_patch(&before, &after, &Default::default())
+                    .unwrap();
+                assert_eq!(apply_json_patch(&before, &standard).unwrap(), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn property_filters_see_retained_source_parents_before_compaction() {
+    let before = json!([{"id":1,"note":"one"},{"id":2,"note":"two","keep":true}]);
+    let engine = DiffPatcher::new(DiffOptions {
+        node_filter: Some(Arc::new(|path, _, _| path != "/1/keep")),
+        property_filter: Some(Arc::new(|name, left, right, parent| {
+            if name == "note" {
+                assert_eq!(parent, "/1");
+                assert_eq!(left["id"], 2);
+                assert_eq!(right, &json!({"keep":true}));
+                return false;
+            }
+            true
+        })),
+        ..Default::default()
+    });
+    let expected = json!([{"note":"two", "keep":true}]);
+    let delta = engine.diff(&before, &json!([])).unwrap().unwrap();
+    assert_eq!(patch(&before, &delta).unwrap(), expected);
+    assert_eq!(unpatch(&expected, &delta).unwrap(), before);
+}

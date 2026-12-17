@@ -249,3 +249,53 @@ fn standard_resource_error_priority_remains_stable() {
     assert!(error.message.contains("copy byte budget"), "{error}");
     assert_eq!(error.path, "/missing/new");
 }
+
+#[test]
+fn in_place_tests_reuse_the_existing_document() {
+    let mut document = json!({"revision": 3, "payload": "record".repeat(8192)});
+    let payload = document["payload"].as_str().unwrap().as_ptr();
+    for operations in [
+        json!([{"op":"test","path":"/revision","value":3.0}]),
+        json!([]),
+    ] {
+        let patch: Patch = serde_json::from_value(operations).unwrap();
+        apply_json_patch_in_place(&mut document, &patch).unwrap();
+        assert!(
+            std::ptr::eq(payload, document["payload"].as_str().unwrap().as_ptr()),
+            "a read-only patch replaced the payload allocation"
+        );
+    }
+}
+
+#[test]
+fn in_place_guards_keep_original_operation_numbers_and_atomicity() {
+    let before = json!({"revision": 3, "payload": "record"});
+    for (guard, expected_index) in [(2, 0), (3, 2)] {
+        let patch: Patch = serde_json::from_value(json!([
+            {"op":"test","path":"/revision","value":guard},
+            {"op":"replace","path":"/revision","value":4},
+            {"op":"test","path":"/revision","value":3}
+        ]))
+        .unwrap();
+        let mut document = before.clone();
+        let error = apply_json_patch_in_place(&mut document, &patch).unwrap_err();
+        assert_eq!(error.path, "/revision");
+        assert!(error.message.contains(&format!("'/{expected_index}'")));
+        assert_eq!(palim::apply_json_patch(&before, &patch).unwrap_err(), error);
+        assert_eq!(
+            apply_json_patch_owned(before.clone(), &patch).unwrap_err(),
+            error
+        );
+        assert_eq!(document, before);
+    }
+}
+
+#[test]
+fn empty_in_place_patch_still_checks_source_depth() {
+    let mut document = json!(null);
+    for _ in 0..129 {
+        document = serde_json::Value::Array(vec![document]);
+    }
+    let error = apply_json_patch_in_place(&mut document, &Patch::default()).unwrap_err();
+    assert!(error.message.contains("max_depth"));
+}
