@@ -65,8 +65,12 @@ fn apply(target: &mut Value, patch: &Value) {
         for (key, change) in changes {
             if change.is_null() {
                 values.remove(key);
+            } else if let Some(value) = values.get_mut(key) {
+                apply(value, change);
             } else {
-                apply(values.entry(key.clone()).or_insert(Value::Null), change);
+                let mut value = Value::Null;
+                apply(&mut value, change);
+                values.insert(key.clone(), value);
             }
         }
     }
