@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Write};
 
+mod inverse_api;
+pub use inverse_api::{invert_json_patch, invert_json_patch_guarded};
+
 /// Options for producing RFC 6902 patches.
 #[derive(Clone, Debug)]
 pub struct JsonPatchOptions {
@@ -1641,21 +1644,6 @@ fn guard(mut shadow: Value, patch: &Patch) -> Result<Patch, Error> {
         crate::apply_json_patch_step(&mut shadow, op, index)?;
     }
     Ok(Patch(output))
-}
-
-/// Produce an inverse from the original operations and their complete baseline.
-/// Tests make no changes and therefore produce no inverse operation. A move may
-/// need remove/add/replace operations to restore a destination it overwrote.
-pub fn invert_json_patch(left: &Value, patch: &Patch) -> Result<Patch, Error> {
-    invert_with_target(left, patch).map(|(inverse, _)| inverse)
-}
-
-/// Generate an inverse with tests for the values and containers it will touch.
-/// Guards are computed from the successfully patched baseline. They do not
-/// authenticate unrelated document fields, and container tests can be large.
-pub fn invert_json_patch_guarded(left: &Value, patch: &Patch) -> Result<Patch, Error> {
-    let (inverse, right) = invert_with_target(left, patch)?;
-    guard(right, &inverse)
 }
 
 fn invert_with_target(left: &Value, patch: &Patch) -> Result<(Patch, Value), Error> {
