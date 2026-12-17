@@ -115,7 +115,19 @@ fn compose(first: &Value, second: &Value, path: &str) -> Result<Value, Error> {
             "RFC 7396 cannot compose an object patch after a replacement or deletion for every source",
         ));
     };
-    let mut combined = previous.clone();
+    // Reserve existing keys in their original order, but do not copy a
+    // value that the second patch will replace or recursively compose.
+    let mut combined: Map<String, Value> = previous
+        .iter()
+        .map(|(key, value)| {
+            let value = if next.contains_key(key) {
+                Value::Null
+            } else {
+                value.clone()
+            };
+            (key.clone(), value)
+        })
+        .collect();
     for (key, value) in next {
         let merged = match previous.get(key) {
             Some(old) if value.is_object() => compose(old, value, &pointer(path, key))?,
