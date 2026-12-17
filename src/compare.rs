@@ -204,13 +204,14 @@ impl Context<'_> {
             if equal {
                 self.equal_units += 1;
             } else {
-                self.change_allowed(path)?;
+                let path = if right.is_none() {
+                    self.original_path(path)
+                } else {
+                    path.to_owned()
+                };
+                self.change_allowed(&path)?;
                 self.report.differences.push(Difference {
-                    path: if right.is_none() {
-                        self.original_path(path)
-                    } else {
-                        path.to_owned()
-                    },
+                    path,
                     left: left.cloned(),
                     right: right.cloned(),
                 });
