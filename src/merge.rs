@@ -137,8 +137,13 @@ fn compose(first: &Value, second: &Value, path: &str) -> Result<Value, Error> {
             Some(old) if value.is_object() => compose(old, value, &pointer(path, key))?,
             _ => value.clone(),
         };
-        // Null must remain a deletion instruction, not be applied to first.
-        combined.insert(key.clone(), merged);
+        // Null remains a deletion instruction. Keep the existing owned key
+        // (and its position for insertion-ordered maps) when replacing a value.
+        if let Some(slot) = combined.get_mut(key) {
+            *slot = merged;
+        } else {
+            combined.insert(key.clone(), merged);
+        }
     }
     Ok(Value::Object(combined))
 }
