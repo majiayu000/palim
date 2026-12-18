@@ -117,10 +117,12 @@ pub(crate) fn within_tolerance(
     if left == right {
         return Ok(true);
     }
-    spend(number_text(left).len())?;
-    spend(number_text(right).len())?;
-    let left = number_key(left);
-    let right = number_key(right);
+    let left_text = number_text(left);
+    spend(left_text.len())?;
+    let right_text = number_text(right);
+    spend(right_text.len())?;
+    let left = number_key_text(&left_text);
+    let right = number_key_text(&right_text);
     if left == right {
         return Ok(true);
     }
@@ -346,6 +348,14 @@ fn sparse_sum_sign(
     } else {
         Ordering::Equal
     })
+}
+
+// Construct noncanonical and deliberately malformed inputs before parsing.
+// serde_json exposes this test-only constructor under a versioned module.
+#[cfg(all(test, feature = "exact-numbers"))]
+pub(crate) fn raw_number(raw: &str) -> serde_json::Number {
+    use serde_json::__private157::NumberTestingExt as _;
+    serde_json::Number::from_string_unchecked(raw.into())
 }
 
 #[cfg(test)]

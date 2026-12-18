@@ -1,6 +1,6 @@
 #![doc = include_str!("../README.md")]
 use serde_json::Value;
-use std::{fmt, sync::Arc};
+use std::{borrow::Cow, fmt, sync::Arc};
 mod delta;
 mod diff;
 mod export;
@@ -366,7 +366,16 @@ pub fn patch_fuzzy(
     patch::apply_fuzzy(left, &delta.0, options)
 }
 /// Generate the inverse solely from the original delta; no re-diff is performed.
+///
+/// An imported root insertion has no previous document to restore. Convert it
+/// to a replacement retaining that document if later undo is required.
 pub fn reverse(delta: &Delta) -> Result<Delta, Error> {
+    if delta.0.as_array().is_some_and(|tuple| tuple.len() == 1) {
+        return Err(Error::new(
+            "",
+            "root insertion retains no previous document",
+        ));
+    }
     patch::invert(&delta.0, "").map(Delta)
 }
 /// Restore a source document by applying the inverse delta to right.
@@ -417,17 +426,18 @@ pub fn apply_json_patch_with_options(
     patch: &Patch,
     options: &JsonPatchApplyOptions,
 ) -> Result<Value, Error> {
-    check_standard_source(left, options)?;
-    apply_standard_checked(left.clone(), patch, options)
+    apply_standard(Cow::Borrowed(left), patch, options).map(Cow::into_owned)
 }
 /// Consume the baseline, avoiding the initial whole-document clone.
 pub fn apply_json_patch_owned(left: Value, patch: &Patch) -> Result<Value, Error> {
-    apply_standard(left, patch, &JsonPatchApplyOptions::default())
+    apply_standard(Cow::Owned(left), patch, &JsonPatchApplyOptions::default()).map(Cow::into_owned)
 }
 /// Update the caller's document only after every operation succeeds.
 pub fn apply_json_patch_in_place(left: &mut Value, patch: &Patch) -> Result<(), Error> {
-    let result = apply_json_patch(left, patch)?;
-    *left = result;
+    let options = JsonPatchApplyOptions::default();
+    if let Cow::Owned(result) = apply_standard(Cow::Borrowed(left), patch, &options)? {
+        *left = result;
+    }
     Ok(())
 }
 fn standard_error(index: usize, path: &str, message: impl fmt::Display) -> Error {
@@ -452,23 +462,22 @@ fn check_standard_source(left: &Value, options: &JsonPatchApplyOptions) -> Resul
     }
     delta::check_depth(left, options.max_depth)
 }
-fn apply_standard(
-    result: Value,
+fn apply_standard<'a>(
+    mut result: Cow<'a, Value>,
     patch: &Patch,
     options: &JsonPatchApplyOptions,
-) -> Result<Value, Error> {
+) -> Result<Cow<'a, Value>, Error> {
     check_standard_source(&result, options)?;
-    apply_standard_checked(result, patch, options)
-}
-fn apply_standard_checked(
-    mut result: Value,
-    patch: &Patch,
-    options: &JsonPatchApplyOptions,
-) -> Result<Value, Error> {
     let mut copied = 0usize;
     for (index, op) in patch.0.iter().enumerate() {
+        // Only materialize a private document when a write is needed. Leading
+        // guards can reject the baseline without copying unrelated values.
+        if let (Cow::Borrowed(source), PatchOperation::Test(test)) = (&result, op) {
+            test_standard(source, test, index, options.max_depth)?;
+            continue;
+        }
         if let (Some(limit), PatchOperation::Copy(copy)) = (options.max_copy_bytes, op) {
-            let value = copy.from.resolve(&result).map_err(|_| {
+            let value = copy.from.resolve(result.as_ref()).map_err(|_| {
                 standard_error(index, copy.path.as_str(), "\"from\" path is invalid")
             })?;
             let mut size = ByteCount(0);
@@ -485,7 +494,7 @@ fn apply_standard_checked(
                 ));
             }
         }
-        step_with_depth(&mut result, op, index, options.max_depth)?;
+        step_with_depth(result.to_mut(), op, index, options.max_depth)?;
     }
     Ok(result)
 }
@@ -522,8 +531,8 @@ fn step_with_depth(
     }
     let path = operation_path(op);
     let payload_height = match op {
-        PatchOperation::Add(op) => Some(standard_subtree_height(&op.value, max_depth)),
-        PatchOperation::Replace(op) => Some(standard_subtree_height(&op.value, max_depth)),
+        PatchOperation::Add(op) => Some(delta::measure_depth(&op.value, max_depth)),
+        PatchOperation::Replace(op) => Some(delta::measure_depth(&op.value, max_depth)),
         _ => None,
     }
     .transpose()
@@ -568,7 +577,7 @@ fn test_standard(
     max_depth: usize,
 ) -> Result<(), Error> {
     let path = test.path.as_str();
-    standard_subtree_height(&test.value, max_depth)
+    delta::measure_depth(&test.value, max_depth)
         .map_err(|error| standard_error(index, path, error.message))?;
     let current = test
         .path
@@ -594,41 +603,8 @@ fn moved_subtree_height(
     // order also handles moves into their own descendants.
     from.resolve(result)
         .ok()
-        .map(|source| standard_subtree_height(source, max_depth))
+        .map(|source| delta::measure_depth(source, max_depth))
         .transpose()
-}
-
-fn standard_subtree_height(value: &Value, limit: usize) -> Result<usize, Error> {
-    if !value.is_array() && !value.is_object() {
-        return Ok(0);
-    }
-    let mut height = 0;
-    let mut pending = vec![(value, 0)];
-    while let Some((value, depth)) = pending.pop() {
-        if !value.is_array() && !value.is_object() {
-            continue;
-        }
-        if depth >= limit {
-            return Err(Error::new("", "JSON nesting exceeds max_depth"));
-        }
-        height = height.max(depth + 1);
-        match value {
-            Value::Array(values) => pending.extend(
-                values
-                    .iter()
-                    .filter(|value| value.is_array() || value.is_object())
-                    .map(|value| (value, depth + 1)),
-            ),
-            Value::Object(values) => pending.extend(
-                values
-                    .values()
-                    .filter(|value| value.is_array() || value.is_object())
-                    .map(|value| (value, depth + 1)),
-            ),
-            _ => {}
-        }
-    }
-    Ok(height)
 }
 
 /// Mathematical JSON equality used by the standard protocol and comparison reports.
