@@ -58,7 +58,31 @@ item value, and repeated IDs are paired deterministically.
 | Undo a standard patch | `invert_json_patch`, with the original baseline | An inverse RFC 6902 `Patch` |
 | See which paths changed | `compare` | `CompareReport`; a report, not a patch |
 | Use JSON Merge Patch | `diff_merge_patch` / `merge_patch` | RFC 7396 JSON; object-member null means deletion |
-| Read a JS jsondiffpatch change | Deserialize a forward delta as `Delta`, then `patch` / `unpatch` | Native interoperable delta |
+| Import a complete JS jsondiffpatch delta (old values retained) | Deserialize as `Delta`, then `patch` / `unpatch` | Reversible native delta |
+| Apply a JS jsondiffpatch delta with old values omitted | Deserialize as `ForwardDelta`, then call `.patch(&baseline)` | Updated value only; no undo |
+
+Check the producer's `omitRemovedValues` setting before choosing a type.
+When it is enabled, a replacement's old-value slot is set to `0`.
+The bytes alone cannot distinguish this placeholder from a real old value of
+zero. The same JSON can be a complete delta for one baseline and a forward-only
+delta for another:
+
+```rust
+use palim::{Delta, ForwardDelta, patch, unpatch};
+use serde_json::json;
+
+let wire = r#"{"x":[0,9]}"#;
+let complete: Delta = serde_json::from_str(wire).unwrap();
+let zero = json!({"x": 0});
+let updated = json!({"x": 9});
+assert_eq!(patch(&zero, &complete).unwrap(), updated);
+assert_eq!(unpatch(&updated, &complete).unwrap(), zero);
+
+let seven = json!({"x": 7});
+assert!(patch(&seven, &complete).is_err());
+let forward: ForwardDelta = serde_json::from_str(wire).unwrap();
+assert_eq!(forward.patch(&seven).unwrap(), updated);
+```
 
 **`Delta` and `Patch` are different formats.** Native deltas retain values for
 undo; standard patches interoperate with RFC 6902 clients and need the baseline
@@ -91,7 +115,7 @@ and [library comparison](https://github.com/majiayu000/palim/blob/main/COMPARISO
 | [id_list_history](https://github.com/majiayu000/palim/blob/main/examples/id_list_history.rs) | ID moves + edits, saved/reopened history, undo/redo, stale revision rejection, and simulated workflow graph edits |
 | [rfc_patch_transport](https://github.com/majiayu000/palim/blob/main/examples/rfc_patch_transport.rs) | Serialize RFC 6902 operations, apply them and generate an inverse |
 | [config_report](https://github.com/majiayu000/palim/blob/main/examples/config_report.rs) | Compare configuration paths and print a report |
-| [jsondiffpatch_interop](https://github.com/majiayu000/palim/blob/main/examples/jsondiffpatch_interop.rs) | Import a forward JS delta and use Rust to apply and undo it |
+| [jsondiffpatch_interop](https://github.com/majiayu000/palim/blob/main/examples/jsondiffpatch_interop.rs) | Import a complete JS delta and use Rust to apply and undo it |
 
 ```sh
 cargo run --example id_list_history --locked
