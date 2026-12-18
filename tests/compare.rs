@@ -392,6 +392,32 @@ fn excluded_identity_items_do_not_report_moves_and_budget_counts_matching_edges(
 }
 
 #[test]
+fn matching_budget_uses_original_target_indices_around_keyed_items() {
+    let left = json!({"a/b~": [{"id": "a"}, "first", {"id": "b"}, "second"]});
+    let right = json!({"a/b~": [{"id": "a"}, "second", {"id": "b"}, "first"]});
+    let mut options = CompareOptions {
+        object_hash: Some(Arc::new(|value, _| value.get("id").map(Value::to_string))),
+        ..Default::default()
+    };
+
+    // Root + array + eight key checks + four candidate comparisons.
+    // The next two matching edges point at target indices 3 and 1, not 1 and 0.
+    for (budget, expected) in [(13, 3), (14, 3), (15, 1), (16, 0)] {
+        options.max_comparisons = Some(budget);
+        let error = compare(&left, &right, &options).unwrap_err();
+        assert!(error.message.contains("max_comparisons"));
+        assert_eq!(error.path, format!("/a~1b~0/{expected}"), "budget {budget}");
+    }
+
+    options.max_comparisons = Some(22);
+    let report = compare(&left, &right, &options).unwrap();
+    assert_eq!(report.visited, 22);
+    assert!(report.differences.is_empty());
+    assert_eq!(report.moves[0].path, "/a~1b~0/1");
+    assert_eq!(report.moves[1].path, "/a~1b~0/3");
+}
+
+#[test]
 fn identities_report_moves_and_nested_changes_without_counting_missing_as_null() {
     let options = CompareOptions {
         object_hash: Some(Arc::new(|value, _| value.get("id").map(Value::to_string))),

@@ -490,7 +490,7 @@ impl Context<'_> {
                 }
             }
             for (jj, ii) in self
-                .maximum_matching(path, &edges, unkeyed_right.len())?
+                .maximum_matching_by(path, &edges, unkeyed_right.len(), |j| unkeyed_right[j])?
                 .into_iter()
                 .enumerate()
             {
@@ -563,12 +563,22 @@ impl Context<'_> {
         }
         Ok(hasher.finish())
     }
-    // Iterative augmenting paths prevent greedy mismatches for non-transitive tolerances.
     fn maximum_matching(
         &mut self,
         path: &str,
         edges: &[Vec<usize>],
         right_len: usize,
+    ) -> Result<Vec<Option<usize>>, Error> {
+        self.maximum_matching_by(path, edges, right_len, std::convert::identity)
+    }
+    // Iterative augmenting paths prevent greedy mismatches for non-transitive tolerances.
+    // A graph of only unkeyed items needs original target indices for diagnostics.
+    fn maximum_matching_by(
+        &mut self,
+        path: &str,
+        edges: &[Vec<usize>],
+        right_len: usize,
+        target_index: impl Fn(usize) -> usize,
     ) -> Result<Vec<Option<usize>>, Error> {
         let mut right_to_left: Vec<Option<usize>> = vec![None; right_len];
         let mut left_to_right: Vec<Option<usize>> = vec![None; edges.len()];
@@ -583,7 +593,7 @@ impl Context<'_> {
             let mut destination = None;
             'search: while let Some(i) = queue.pop_front() {
                 for &j in &edges[i] {
-                    self.visit(&pointer(path, j))?;
+                    self.visit(&pointer(path, target_index(j)))?;
                     if seen_right[j] == start {
                         continue;
                     }
