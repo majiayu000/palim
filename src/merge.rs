@@ -10,7 +10,12 @@ use serde_json::{Map, Value};
 pub fn merge_patch(source: &Value, patch: &Value) -> Result<Value, Error> {
     check_depth(source, 128)?;
     check_depth(patch, 128)?;
-    let mut result = source.clone();
+    // Only an object patch on an object source can retain source members.
+    let mut result = if source.is_object() && patch.is_object() {
+        source.clone()
+    } else {
+        Value::Null
+    };
     apply(&mut result, patch);
     Ok(result)
 }
