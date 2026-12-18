@@ -77,3 +77,42 @@ fn source_coordinates_do_not_leak_to_an_unmoved_sibling() {
         ["/1/old", "/2/old"]
     );
 }
+
+#[test]
+fn difference_budget_reports_the_same_pointer_as_the_omitted_removal() {
+    let source = json!([{"id": "a", "old/~": null}, {"id": "b"}]);
+    let target = json!([{"id": "b"}, {"id": "a"}]);
+    for unordered in [false, true] {
+        let mut options = CompareOptions {
+            object_hash: Some(Arc::new(|v, _| v.get("id").map(Value::to_string))),
+            unordered: Some(Arc::new(move |_| unordered)),
+            ..Default::default()
+        };
+        let report = compare(&source, &target, &options).unwrap();
+        assert_eq!(report.differences.len(), 1);
+        let removal = &report.differences[0];
+        assert_eq!(removal.path, "/0/old~1~0");
+        options.max_differences = Some(report.moves.len());
+        let error = compare(&source, &target, &options).unwrap_err();
+        assert!(error.message.contains("max_differences"));
+        assert_eq!(error.path, removal.path);
+        assert_eq!(source.pointer(&error.path), Some(&Value::Null));
+
+        options.max_differences = Some(report.moves.len() + 1);
+        assert_eq!(compare(&source, &target, &options).unwrap(), report);
+    }
+}
+
+#[test]
+fn budget_keeps_target_coordinates_for_changes_inside_a_moved_item() {
+    let source = json!([{"id": "a", "n": 1}, {"id": "b"}]);
+    let target = json!([{"id": "b"}, {"id": "a", "n": 2}]);
+    let options = CompareOptions {
+        array_item_matcher: Some(Arc::new(|_, a, b| a["id"] == b["id"])),
+        unordered: Some(Arc::new(|_| true)),
+        max_differences: Some(0),
+        ..Default::default()
+    };
+    let error = compare(&source, &target, &options).unwrap_err();
+    assert_eq!(error.path, "/1/n");
+}

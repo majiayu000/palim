@@ -260,3 +260,27 @@ fn standard_text_generation_preserves_thresholds_filters_and_callback_order() {
         }
     }
 }
+
+#[test]
+fn wide_standard_payloads_still_check_depth_at_both_ends() {
+    for index in [0, 2047] {
+        let mut rows = vec![json!({}); 2048];
+        rows[index] = nested(127);
+        let source = Value::Array(rows);
+        let mut test = json_patch::TestOperation {
+            path: json_patch::jsonptr::PointerBuf::new(),
+            value: source.clone(),
+        };
+        test_json_patch(
+            &source,
+            &Patch(vec![palim::PatchOperation::Test(test.clone())]),
+        )
+        .unwrap();
+        test.value[index] = nested(128);
+        let invalid = Patch(vec![palim::PatchOperation::Test(test)]);
+        let error = test_json_patch(&source, &invalid).unwrap_err();
+        assert_eq!(error, apply_json_patch(&source, &invalid).unwrap_err());
+        assert!(error.message.contains("max_depth"));
+        assert_eq!(error.path, "");
+    }
+}
