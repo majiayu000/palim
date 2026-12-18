@@ -2018,7 +2018,7 @@ mod guard_cost_tests {
     #[cfg(feature = "exact-numbers")]
     fn guard_payloads_keep_existing_number_normalization_and_escaped_paths() {
         for (raw, expected) in [
-            ("-0", "0"),
+            ("-0", "-0"),
             ("1E+0003", "1e+0003"),
             ("1.00e00", "1.00e+00"),
             ("1.0", "1.0"),
@@ -2031,7 +2031,7 @@ mod guard_cost_tests {
             let mut fields = serde_json::Map::new();
             fields.insert(
                 "a/~🦀".into(),
-                Value::Number(serde_json::Number::from_string_unchecked(raw.into())),
+                Value::Number(crate::numbers::raw_number(raw)),
             );
             let left = Value::Object(fields);
             let original = patch(json!([{"op":"remove","path":"/a~1~0🦀"}]));

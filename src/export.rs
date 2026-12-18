@@ -66,7 +66,7 @@ fn normalize_addition(value: &mut Value) {
 }
 
 // Under arbitrary_precision, serde_json keeps decimal digits but lowercases E,
-// adds an exponent sign, and converts the integer -0 to 0. Only skip its parser
+// adds an exponent sign and preserves -0. Only skip its parser
 // for strings it would leave byte-for-byte unchanged; everything else still
 // uses that parser, including invalid from_string_unchecked payloads.
 fn normalized_number(raw: &str) -> bool {
@@ -106,7 +106,7 @@ fn normalized_number(raw: &str) -> bool {
             bytes = &bytes[1..];
         }
     }
-    bytes.is_empty() && raw != "-0"
+    bytes.is_empty()
 }
 
 struct Direct<'a> {
@@ -368,9 +368,11 @@ pub(crate) fn positional_reorder(
     let budget = moves as u128 * (30 + 2 * (parent_bytes + 1 + digits)) * 11 / 10;
     let supported = |value: &Value| match value {
         Value::Array(_) | Value::Object(_) => false,
-        // Preserve normalization and malformed unchecked-number behavior on
-        // the native path; only already-normalized numbers enter this shortcut.
-        Value::Number(number) => normalized_number(&crate::numbers::number_text(number)),
+        // -0 and 0 match numerically but have distinct spellings. Keep native move selection.
+        Value::Number(number) => {
+            let raw = crate::numbers::number_text(number);
+            raw != "-0" && normalized_number(&raw)
+        }
         _ => true,
     };
     let mut cost = 0u128;
@@ -743,7 +745,7 @@ mod direct_tests {
             "0.000000001234567890123456789",
             "123456789012345678901234567890",
         ] {
-            let number = Value::Number(serde_json::Number::from_string_unchecked(raw.into()));
+            let number = Value::Number(crate::numbers::raw_number(raw));
             let mut value = json!({"nested":[null,{"a/~🦀":null}],"empty":{},
                 "empty_array":[],"nil":null,"bool":true,"text":"Unicode 🦀"});
             value["nested"][0] = number.clone();
@@ -777,9 +779,7 @@ mod direct_tests {
             error.downcast::<String>().unwrap()
         };
         for raw in ["", "01", "+1", "NaN", "1e", "1 ", "null"] {
-            let value = Value::Array(vec![Value::Number(
-                serde_json::Number::from_string_unchecked(raw.into()),
-            )]);
+            let value = Value::Array(vec![Value::Number(crate::numbers::raw_number(raw))]);
             assert_eq!(
                 message(std::panic::catch_unwind(|| copy_addition(&value))),
                 message(std::panic::catch_unwind(|| json!(&value))),
@@ -980,7 +980,7 @@ mod direct_tests {
     fn direct_objects_keep_native_wire_order_and_payloads() {
         #[cfg(feature = "exact-numbers")]
         for raw in ["-0", "1E+0003", "1.00e00", "1.0", "1e9999"] {
-            let number = Value::Number(serde_json::Number::from_string_unchecked(raw.into()));
+            let number = Value::Number(crate::numbers::raw_number(raw));
             let mut right = json!({"":{"a/~🦀":2},"add":null,"z":true});
             right["add"] = number.clone();
             let left = json!({"":{"a/~🦀":1},"removed":[{"nested":true}],"z":false});
@@ -1067,7 +1067,7 @@ mod direct_tests {
     fn positional_reorders_keep_unchecked_number_behavior() {
         for raw in ["-0", "1E5", "01", "not-a-number"] {
             let mut source: Vec<Value> = (0..16).map(|i| json!(i)).collect();
-            source[15] = Value::Number(serde_json::Number::from_string_unchecked(raw.into()));
+            source[15] = Value::Number(crate::numbers::raw_number(raw));
             let target: Vec<_> = source.iter().rev().cloned().collect();
             let left = Value::Array(source);
             let right = Value::Array(target);

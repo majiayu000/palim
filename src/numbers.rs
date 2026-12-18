@@ -350,6 +350,14 @@ fn sparse_sum_sign(
     })
 }
 
+// Construct noncanonical and deliberately malformed inputs before parsing.
+// serde_json exposes this test-only constructor under a versioned module.
+#[cfg(all(test, feature = "exact-numbers"))]
+pub(crate) fn raw_number(raw: &str) -> serde_json::Number {
+    use serde_json::__private157::NumberTestingExt as _;
+    serde_json::Number::from_string_unchecked(raw.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{number_key, numbers_equal};
