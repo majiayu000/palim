@@ -138,7 +138,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="verify all engines without sampling")
     parser.add_argument("--task", choices=TASK_ENGINES, default="pipeline")
-    parser.add_argument("--case", action="append", dest="names", help="select exact fixture name; repeat to select several")
+    parser.add_argument("--case", action="append", dest="names", help="select exact fixture name; repeat to select several (each must support --task)")
     parser.add_argument("--engine", action="append", choices=ENGINES, help="select output generator/applicator")
     parser.add_argument("--output", type=Path, help="new output directory; existing directories are never overwritten")
     args = parser.parse_args()
@@ -149,9 +149,14 @@ def main():
         out = ROOT / out
     available = fixtures()
     if args.names:
-        missing = set(args.names) - {c["name"] for c in available}
+        selection = set(args.names)
+        tasks_by_case = {c["name"]: c["tasks"] for c in available}
+        missing = selection - tasks_by_case.keys()
         if missing:
             parser.error(f"unknown fixture names: {sorted(missing)}")
+        unsupported = sorted(name for name in selection if args.task not in tasks_by_case[name])
+        if unsupported:
+            parser.error(f"fixtures do not support task {args.task}: {unsupported}")
     cases = [c for c in available if args.task in c["tasks"]
              and (not args.names or c["name"] in args.names)]
     if not cases:
