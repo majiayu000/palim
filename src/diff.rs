@@ -88,6 +88,7 @@ fn node_changed(
                             // without calling the same node predicates a second time.
                             let mut projected_options = options.clone();
                             projected_options.node_filter = None;
+                            projected_options.property_filter = None;
                             if let Some(child) =
                                 node_unfiltered(old, &retained, &projected_options, &child_path)?
                             {
@@ -235,7 +236,26 @@ fn project_removed(left: &Value, options: &DiffOptions, path: &str) -> Option<Va
                         .map(|value| (key.clone(), value))
                 })
                 .collect();
-            (!result.is_empty()).then_some(Value::Object(result))
+            if result.is_empty() {
+                return None;
+            }
+            // Apply property exclusions to the original parent, not the
+            // unrelated row that may occupy this slot after compaction.
+            let mut retained = Value::Object(result);
+            if let Some(filter) = options
+                .property_filter
+                .as_ref()
+                .filter(|_| &retained != left)
+            {
+                let excluded: Vec<_> = source
+                    .iter()
+                    .filter(|(key, _)| !filter(key, left, &retained, path))
+                    .collect();
+                for (key, value) in excluded {
+                    retained[key] = value.clone();
+                }
+            }
+            Some(retained)
         }
         Value::Array(source) => {
             let result: Vec<_> = source
@@ -637,24 +657,36 @@ fn array_diff(
                 options
             } else {
                 projected_options = options.clone();
-                projected_options.node_filter = positions[new].and_then(|original| {
-                    options.node_filter.as_ref().map(|filter| {
-                        let filter = filter.clone();
-                        let original_path = pointer(path, original);
-                        let target_path = pointer(path, new);
-                        // Filtering sees original input paths even when omitted
-                        // items compact the output. Delta/error paths stay final.
-                        Arc::new(
-                            move |current: &str, left: Option<&Value>, right: Option<&Value>| {
-                                if let Some(suffix) = current.strip_prefix(&target_path) {
-                                    filter(&format!("{original_path}{suffix}"), left, right)
-                                } else {
-                                    filter(current, left, right)
-                                }
-                            },
-                        ) as crate::NodeFilter
-                    })
-                });
+                if let Some(original) = positions[new] {
+                    // Both filter APIs see input coordinates, including nested
+                    // projections. Delta/error paths stay in output coordinates.
+                    let original_path = pointer(path, original);
+                    let target_path = pointer(path, new);
+                    let remap = move |current: &str| {
+                        current.strip_prefix(&target_path).map_or_else(
+                            || current.to_owned(),
+                            |suffix| format!("{original_path}{suffix}"),
+                        )
+                    };
+                    if let Some(filter) = options.node_filter.clone() {
+                        let remap = remap.clone();
+                        projected_options.node_filter =
+                            Some(Arc::new(move |current, left, right| {
+                                filter(&remap(current), left, right)
+                            }));
+                    }
+                    if let Some(filter) = options.property_filter.clone() {
+                        projected_options.property_filter =
+                            Some(Arc::new(move |name, left, right, current| {
+                                filter(name, left, right, &remap(current))
+                            }));
+                    }
+                } else {
+                    // A source-only item was retained whole or already filtered.
+                    // Matching it against another row must not filter it again.
+                    projected_options.node_filter = None;
+                    projected_options.property_filter = None;
+                }
                 &projected_options
             }
         } else {

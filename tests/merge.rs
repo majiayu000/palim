@@ -162,6 +162,10 @@ fn depth_errors_are_atomic() {
     assert!(merge_patch_in_place(&mut source, &too_deep).is_err());
     assert_eq!(source, saved);
     assert!(merge_patch(&too_deep, &json!({})).is_err());
+    // A root replacement still validates the source and the replacement.
+    assert_eq!(merge_patch(&at_limit, &Value::Null).unwrap(), Value::Null);
+    assert!(merge_patch(&too_deep, &Value::Null).is_err());
+    assert!(merge_patch(&saved, &Value::Array(vec![at_limit])).is_err());
     assert!(diff_merge_patch(&saved, &too_deep).is_err());
     assert!(diff_merge_patch(&too_deep, &saved).is_err());
     assert!(compose_merge_patches(&too_deep, &json!({})).is_err());

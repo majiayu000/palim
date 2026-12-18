@@ -10,18 +10,24 @@ use serde_json::{Map, Value};
 pub fn merge_patch(source: &Value, patch: &Value) -> Result<Value, Error> {
     check_depth(source, 128)?;
     check_depth(patch, 128)?;
-    let mut result = source.clone();
+    // Only an object patch on an object source can retain source members.
+    let mut result = if source.is_object() && patch.is_object() {
+        source.clone()
+    } else {
+        Value::Null
+    };
     apply(&mut result, patch);
     Ok(result)
 }
 
 /// Apply an RFC 7396 merge patch atomically to a mutable source.
 ///
-/// On error the source is unchanged. A private result is committed only after
-/// input validation and application have succeeded.
+/// On error the source is unchanged. Both inputs are validated before
+/// applying changes to the source.
 pub fn merge_patch_in_place(source: &mut Value, patch: &Value) -> Result<(), Error> {
-    let result = merge_patch(source, patch)?;
-    *source = result;
+    check_depth(source, 128)?;
+    check_depth(patch, 128)?;
+    apply(source, patch);
     Ok(())
 }
 
@@ -64,8 +70,12 @@ fn apply(target: &mut Value, patch: &Value) {
         for (key, change) in changes {
             if change.is_null() {
                 values.remove(key);
+            } else if let Some(value) = values.get_mut(key) {
+                apply(value, change);
             } else {
-                apply(values.entry(key.clone()).or_insert(Value::Null), change);
+                let mut value = Value::Null;
+                apply(&mut value, change);
+                values.insert(key.clone(), value);
             }
         }
     }
@@ -114,14 +124,31 @@ fn compose(first: &Value, second: &Value, path: &str) -> Result<Value, Error> {
             "RFC 7396 cannot compose an object patch after a replacement or deletion for every source",
         ));
     };
-    let mut combined = previous.clone();
+    // Reserve existing keys in their original order, but do not copy a
+    // value that the second patch will replace or recursively compose.
+    let mut combined: Map<String, Value> = previous
+        .iter()
+        .map(|(key, value)| {
+            let value = if next.contains_key(key) {
+                Value::Null
+            } else {
+                value.clone()
+            };
+            (key.clone(), value)
+        })
+        .collect();
     for (key, value) in next {
         let merged = match previous.get(key) {
             Some(old) if value.is_object() => compose(old, value, &pointer(path, key))?,
             _ => value.clone(),
         };
-        // Null must remain a deletion instruction, not be applied to first.
-        combined.insert(key.clone(), merged);
+        // Null remains a deletion instruction. Keep the existing owned key
+        // (and its position for insertion-ordered maps) when replacing a value.
+        if let Some(slot) = combined.get_mut(key) {
+            *slot = merged;
+        } else {
+            combined.insert(key.clone(), merged);
+        }
     }
     Ok(Value::Object(combined))
 }

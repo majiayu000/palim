@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Write};
 
+mod inverse_api;
+pub use inverse_api::{invert_json_patch, invert_json_patch_guarded};
+
 /// Options for producing RFC 6902 patches.
 #[derive(Clone, Debug)]
 pub struct JsonPatchOptions {
@@ -1643,21 +1646,6 @@ fn guard(mut shadow: Value, patch: &Patch) -> Result<Patch, Error> {
     Ok(Patch(output))
 }
 
-/// Produce an inverse from the original operations and their complete baseline.
-/// Tests make no changes and therefore produce no inverse operation. A move may
-/// need remove/add/replace operations to restore a destination it overwrote.
-pub fn invert_json_patch(left: &Value, patch: &Patch) -> Result<Patch, Error> {
-    invert_with_target(left, patch).map(|(inverse, _)| inverse)
-}
-
-/// Generate an inverse with tests for the values and containers it will touch.
-/// Guards are computed from the successfully patched baseline. They do not
-/// authenticate unrelated document fields, and container tests can be large.
-pub fn invert_json_patch_guarded(left: &Value, patch: &Patch) -> Result<Patch, Error> {
-    let (inverse, right) = invert_with_target(left, patch)?;
-    guard(right, &inverse)
-}
-
 fn invert_with_target(left: &Value, patch: &Patch) -> Result<(Patch, Value), Error> {
     delta::check_depth(left, 128)?;
     let mut shadow = left.clone();
@@ -2030,7 +2018,7 @@ mod guard_cost_tests {
     #[cfg(feature = "exact-numbers")]
     fn guard_payloads_keep_existing_number_normalization_and_escaped_paths() {
         for (raw, expected) in [
-            ("-0", "0"),
+            ("-0", "-0"),
             ("1E+0003", "1e+0003"),
             ("1.00e00", "1.00e+00"),
             ("1.0", "1.0"),
@@ -2043,7 +2031,7 @@ mod guard_cost_tests {
             let mut fields = serde_json::Map::new();
             fields.insert(
                 "a/~🦀".into(),
-                Value::Number(serde_json::Number::from_string_unchecked(raw.into())),
+                Value::Number(crate::numbers::raw_number(raw)),
             );
             let left = Value::Object(fields);
             let original = patch(json!([{"op":"remove","path":"/a~1~0🦀"}]));

@@ -204,13 +204,14 @@ impl Context<'_> {
             if equal {
                 self.equal_units += 1;
             } else {
-                self.change_allowed(path)?;
+                let path = if right.is_none() {
+                    self.original_path(path)
+                } else {
+                    path.to_owned()
+                };
+                self.change_allowed(&path)?;
                 self.report.differences.push(Difference {
-                    path: if right.is_none() {
-                        self.original_path(path)
-                    } else {
-                        path.to_owned()
-                    },
+                    path,
                     left: left.cloned(),
                     right: right.cloned(),
                 });
@@ -366,7 +367,7 @@ impl Context<'_> {
             }
             return Ok(equal);
         }
-        let pairs = self.pairs(path, a, b, identity)?;
+        let pairs = self.pairs(path, a, b)?;
         let mut used_left = vec![false; a.len()];
         let mut equal = true;
         for (j, old) in pairs.into_iter().enumerate() {
@@ -398,13 +399,7 @@ impl Context<'_> {
         }
         Ok(equal)
     }
-    fn pairs(
-        &mut self,
-        path: &str,
-        a: &[Value],
-        b: &[Value],
-        identity: bool,
-    ) -> Result<Vec<Option<usize>>, Error> {
+    fn pairs(&mut self, path: &str, a: &[Value], b: &[Value]) -> Result<Vec<Option<usize>>, Error> {
         if let Some(matcher) = &self.options.array_item_matcher {
             let matcher = Arc::clone(matcher);
             let mut edges = vec![Vec::new(); a.len()];
@@ -417,6 +412,46 @@ impl Context<'_> {
                 }
             }
             return self.maximum_matching(path, &edges, b.len());
+        }
+        // Object hashes only identify containers. For a scalar-only array,
+        // equal values form disjoint groups; FIFO lookup pairs duplicates just
+        // like maximum matching, without constructing every candidate edge.
+        let hashable = self.options.node_filter.is_none()
+            && self.options.custom_equal.is_none()
+            && self.options.absolute_tolerance == 0.0
+            && self.options.relative_tolerance == 0.0;
+        // Keep the existing keyed numeric path: hashing a number can charge
+        // more decimal work than the equality shortcut for identical values.
+        let keyed = self.options.object_hash.is_some();
+        if hashable
+            && a.iter().chain(b).all(|v| match v {
+                Value::Object(_) | Value::Array(_) => false,
+                Value::Number(_) => !keyed,
+                _ => true,
+            })
+        {
+            let mut keys = HashMap::<ScalarKey<'_>, VecDeque<usize>>::new();
+            for (i, value) in a.iter().enumerate() {
+                let item_path = pointer(path, i);
+                self.visit(&item_path)?;
+                if let Value::Number(number) = value {
+                    self.spend(&item_path, crate::numbers::number_text(number).len())?;
+                }
+                keys.entry(scalar_key(value)).or_default().push_back(i);
+            }
+            let mut result = Vec::with_capacity(b.len());
+            for (j, value) in b.iter().enumerate() {
+                let item_path = pointer(path, j);
+                self.visit(&item_path)?;
+                if let Value::Number(number) = value {
+                    self.spend(&item_path, crate::numbers::number_text(number).len())?;
+                }
+                result.push(
+                    keys.get_mut(&scalar_key(value))
+                        .and_then(VecDeque::pop_front),
+                );
+            }
+            return Ok(result);
         }
         if let Some(hash) = &self.options.object_hash {
             let hash = Arc::clone(hash);
@@ -464,35 +499,6 @@ impl Context<'_> {
                 }
             }
             return Ok(pairs);
-        }
-        let hashable = !identity
-            && self.options.node_filter.is_none()
-            && self.options.custom_equal.is_none()
-            && self.options.absolute_tolerance == 0.0
-            && self.options.relative_tolerance == 0.0;
-        if hashable && a.iter().chain(b).all(|v| !v.is_object() && !v.is_array()) {
-            let mut keys = HashMap::<ScalarKey<'_>, VecDeque<usize>>::new();
-            for (i, value) in a.iter().enumerate() {
-                let item_path = pointer(path, i);
-                self.visit(&item_path)?;
-                if let Value::Number(number) = value {
-                    self.spend(&item_path, crate::numbers::number_text(number).len())?;
-                }
-                keys.entry(scalar_key(value)).or_default().push_back(i);
-            }
-            let mut result = Vec::with_capacity(b.len());
-            for (j, value) in b.iter().enumerate() {
-                let item_path = pointer(path, j);
-                self.visit(&item_path)?;
-                if let Value::Number(number) = value {
-                    self.spend(&item_path, crate::numbers::number_text(number).len())?;
-                }
-                result.push(
-                    keys.get_mut(&scalar_key(value))
-                        .and_then(VecDeque::pop_front),
-                );
-            }
-            return Ok(result);
         }
         if hashable {
             // Omit array order from fingerprints, then check actual path-specific

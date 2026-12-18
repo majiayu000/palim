@@ -6,35 +6,9 @@ use json_patch::{
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-// Generate objects directly; only arrays and unsorted Map backends construct
-// a local native delta. Projection filters use the whole native path instead.
-pub(crate) fn direct_patch(
-    left: &Value,
-    right: &Value,
-    matching: &crate::DiffOptions,
-    options: &crate::JsonPatchOptions,
-    input_depth: usize,
-) -> Result<Patch, Error> {
-    let mut direct = Direct {
-        matching,
-        replace_disjoint: !options.factorize && !options.tests,
-        positional_reorders: !options.factorize
-            && !options.rationalize
-            && !options.tests
-            && matching.detect_moves
-            && matching.array_item_matcher.is_none()
-            && matching.node_filter.is_none()
-            && matching.property_filter.is_none(),
-        // A native leaf tuple adds at most one container to the input depth.
-        bounded_delta: input_depth < delta::MAX_DELTA_DEPTH,
-        operations: Vec::new(),
-    };
-    let depth_error = direct.walk(left, right, &mut PointerBuf::new(), 0)?;
-    if let Some(error) = depth_error {
-        return Err(error);
-    }
-    Ok(Patch(direct.operations))
-}
+mod direct;
+
+pub(crate) use direct::direct_patch;
 
 // Reuse the existing Map structure instead of serde_json::to_value's generic
 // serializer and per-entry insertion, then keep its numeric normalization.
@@ -66,7 +40,7 @@ fn normalize_addition(value: &mut Value) {
 }
 
 // Under arbitrary_precision, serde_json keeps decimal digits but lowercases E,
-// adds an exponent sign, and converts the integer -0 to 0. Only skip its parser
+// adds an exponent sign and preserves -0. Only skip its parser
 // for strings it would leave byte-for-byte unchanged; everything else still
 // uses that parser, including invalid from_string_unchecked payloads.
 fn normalized_number(raw: &str) -> bool {
@@ -106,164 +80,7 @@ fn normalized_number(raw: &str) -> bool {
             bytes = &bytes[1..];
         }
     }
-    bytes.is_empty() && raw != "-0"
-}
-
-struct Direct<'a> {
-    matching: &'a crate::DiffOptions,
-    replace_disjoint: bool,
-    positional_reorders: bool,
-    bounded_delta: bool,
-    operations: Vec<PatchOperation>,
-}
-
-fn check_leaf_depth(depth: usize, values: &[&Value]) -> Result<(), Error> {
-    if depth >= delta::MAX_DELTA_DEPTH {
-        return Err(Error::new("", "JSON nesting exceeds max_depth"));
-    }
-    for value in values {
-        if value.is_array() || value.is_object() {
-            delta::check_depth(value, delta::MAX_DELTA_DEPTH - depth - 1)?;
-        }
-    }
-    Ok(())
-}
-
-impl Direct<'_> {
-    fn native(
-        &mut self,
-        left: &Value,
-        right: &Value,
-        path: &PointerBuf,
-        depth: usize,
-    ) -> Result<Option<Error>, Error> {
-        let change = match (left, right) {
-            (Value::Array(source), Value::Array(target))
-                if self.positional_reorders && self.bounded_delta =>
-            {
-                crate::diff::array_for_patch(
-                    source,
-                    target,
-                    self.matching,
-                    path,
-                    &mut self.operations,
-                )?
-            }
-            _ => crate::diff::node(left, right, self.matching, path.as_str())?,
-        };
-        let Some(change) = change else {
-            return Ok(None);
-        };
-        let depth_error = if self.bounded_delta {
-            None
-        } else {
-            delta::check_depth(&change, delta::MAX_DELTA_DEPTH.saturating_sub(depth)).err()
-        };
-        walk(
-            left,
-            right,
-            &change,
-            path,
-            &mut self.operations,
-            self.replace_disjoint,
-        )?;
-        Ok(depth_error)
-    }
-
-    fn walk(
-        &mut self,
-        left: &Value,
-        right: &Value,
-        path: &mut PointerBuf,
-        depth: usize,
-    ) -> Result<Option<Error>, Error> {
-        if left == right {
-            return Ok(None);
-        }
-        match (left, right) {
-            (Value::Array(_), Value::Array(_)) => self.native(left, right, path, depth),
-            (Value::Object(source), Value::Object(target)) => {
-                // serde_json's downstream preserve_order feature can substitute
-                // an insertion-ordered Map. Retain native ordering for that case.
-                if !source.keys().is_sorted() || !target.keys().is_sorted() {
-                    return self.native(left, right, path, depth);
-                }
-                let mut source = source.iter().peekable();
-                let mut target = target.iter().peekable();
-                let mut depth_error = None;
-                loop {
-                    let order = match (source.peek(), target.peek()) {
-                        (Some((old, _)), Some((new, _))) => old.cmp(new),
-                        (Some(_), None) => std::cmp::Ordering::Less,
-                        (None, Some(_)) => std::cmp::Ordering::Greater,
-                        (None, None) => break,
-                    };
-                    let (key, old, new) = match order {
-                        std::cmp::Ordering::Less => {
-                            let (key, old) = source.next().unwrap();
-                            (key, Some(old), None)
-                        }
-                        std::cmp::Ordering::Greater => {
-                            let (key, new) = target.next().unwrap();
-                            (key, None, Some(new))
-                        }
-                        std::cmp::Ordering::Equal => {
-                            let (key, old) = source.next().unwrap();
-                            let (_, new) = target.next().unwrap();
-                            (key, Some(old), Some(new))
-                        }
-                    };
-                    path.push_back(key.as_str());
-                    // Delay wire-depth failures until all matching callbacks have
-                    // run, as in the full native diff followed by depth checking.
-                    let child_error = match (old, new) {
-                        (Some(old), Some(new)) => self.walk(old, new, path, depth + 1)?,
-                        (Some(old), None) => {
-                            let error = if self.bounded_delta {
-                                None
-                            } else {
-                                check_leaf_depth(depth + 1, &[old]).err()
-                            };
-                            self.operations
-                                .push(PatchOperation::Remove(RemoveOperation {
-                                    path: path.clone(),
-                                }));
-                            error
-                        }
-                        (None, Some(new)) => {
-                            let error = if self.bounded_delta {
-                                None
-                            } else {
-                                check_leaf_depth(depth + 1, &[new]).err()
-                            };
-                            self.operations.push(PatchOperation::Add(AddOperation {
-                                path: path.clone(),
-                                value: copy_addition(new),
-                            }));
-                            error
-                        }
-                        (None, None) => unreachable!("key came from one of the objects"),
-                    };
-                    depth_error = depth_error.or(child_error);
-                    path.pop_back();
-                }
-                Ok(depth_error)
-            }
-            _ => {
-                let error = if self.bounded_delta {
-                    None
-                } else {
-                    check_leaf_depth(depth, &[left, right]).err()
-                };
-                self.operations
-                    .push(PatchOperation::Replace(ReplaceOperation {
-                        path: path.clone(),
-                        value: right.clone(),
-                    }));
-                Ok(error)
-            }
-        }
-    }
+    bytes.is_empty()
 }
 
 // Standard generation need not construct reversible tuples when no
@@ -368,9 +185,11 @@ pub(crate) fn positional_reorder(
     let budget = moves as u128 * (30 + 2 * (parent_bytes + 1 + digits)) * 11 / 10;
     let supported = |value: &Value| match value {
         Value::Array(_) | Value::Object(_) => false,
-        // Preserve normalization and malformed unchecked-number behavior on
-        // the native path; only already-normalized numbers enter this shortcut.
-        Value::Number(number) => normalized_number(&crate::numbers::number_text(number)),
+        // -0 and 0 match numerically but have distinct spellings. Keep native move selection.
+        Value::Number(number) => {
+            let raw = crate::numbers::number_text(number);
+            raw != "-0" && normalized_number(&raw)
+        }
         _ => true,
     };
     let mut cost = 0u128;
@@ -743,7 +562,7 @@ mod direct_tests {
             "0.000000001234567890123456789",
             "123456789012345678901234567890",
         ] {
-            let number = Value::Number(serde_json::Number::from_string_unchecked(raw.into()));
+            let number = Value::Number(crate::numbers::raw_number(raw));
             let mut value = json!({"nested":[null,{"a/~🦀":null}],"empty":{},
                 "empty_array":[],"nil":null,"bool":true,"text":"Unicode 🦀"});
             value["nested"][0] = number.clone();
@@ -777,9 +596,7 @@ mod direct_tests {
             error.downcast::<String>().unwrap()
         };
         for raw in ["", "01", "+1", "NaN", "1e", "1 ", "null"] {
-            let value = Value::Array(vec![Value::Number(
-                serde_json::Number::from_string_unchecked(raw.into()),
-            )]);
+            let value = Value::Array(vec![Value::Number(crate::numbers::raw_number(raw))]);
             assert_eq!(
                 message(std::panic::catch_unwind(|| copy_addition(&value))),
                 message(std::panic::catch_unwind(|| json!(&value))),
@@ -980,7 +797,7 @@ mod direct_tests {
     fn direct_objects_keep_native_wire_order_and_payloads() {
         #[cfg(feature = "exact-numbers")]
         for raw in ["-0", "1E+0003", "1.00e00", "1.0", "1e9999"] {
-            let number = Value::Number(serde_json::Number::from_string_unchecked(raw.into()));
+            let number = Value::Number(crate::numbers::raw_number(raw));
             let mut right = json!({"":{"a/~🦀":2},"add":null,"z":true});
             right["add"] = number.clone();
             let left = json!({"":{"a/~🦀":1},"removed":[{"nested":true}],"z":false});
@@ -1067,7 +884,7 @@ mod direct_tests {
     fn positional_reorders_keep_unchecked_number_behavior() {
         for raw in ["-0", "1E5", "01", "not-a-number"] {
             let mut source: Vec<Value> = (0..16).map(|i| json!(i)).collect();
-            source[15] = Value::Number(serde_json::Number::from_string_unchecked(raw.into()));
+            source[15] = Value::Number(crate::numbers::raw_number(raw));
             let target: Vec<_> = source.iter().rev().cloned().collect();
             let left = Value::Array(source);
             let right = Value::Array(target);
