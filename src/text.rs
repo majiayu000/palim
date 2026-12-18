@@ -3,6 +3,9 @@ use crate::Error;
 use imara_diff::{Algorithm, Diff, Hunk, InternedInput, Interner};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 
+mod strict_apply;
+pub(crate) use strict_apply::apply;
+
 const ENCODE: &AsciiSet = &CONTROLS
     .add(b'"')
     .add(b'<')
@@ -498,35 +501,6 @@ pub(crate) fn diff(old: &str, new: &str, path: &str) -> Result<String, Error> {
         });
     }
     Ok(render(&result))
-}
-
-pub(crate) fn apply(source: &str, text: &str, path: &str) -> Result<String, Error> {
-    let patches = parse(text, path)?;
-    let mut result: Vec<u16> = source.encode_utf16().collect();
-    for patch in patches {
-        let mut old = Vec::new();
-        let mut new = Vec::new();
-        for (op, s) in patch.ops {
-            if op != '+' {
-                old.extend(s.encode_utf16());
-            }
-            if op != '-' {
-                new.extend(s.encode_utf16());
-            }
-        }
-        let end = patch
-            .start_new
-            .checked_add(old.len())
-            .ok_or_else(|| Error::new(path, "text patch index overflow"))?;
-        if result.get(patch.start_new..end) != Some(old.as_slice()) {
-            return Err(Error::new(
-                path,
-                "text patch context does not match at expected position",
-            ));
-        }
-        result.splice(patch.start_new..end, new);
-    }
-    String::from_utf16(&result).map_err(|_| Error::new(path, "text patch produced invalid Unicode"))
 }
 
 // Locate a short Unicode anchor in a bounded UTF-16 window. Semi-global edit
