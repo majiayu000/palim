@@ -252,7 +252,9 @@ entire source document. Included moved values are checked, except the wire forma
 empty-string placeholder. Callers must supply the correct baseline.
 
 JSON has no absent-root value. A root deletion returns an error rather than mapping
-absence to null. Diffing two existing JSON documents always uses replacement for
+absence to null. A native root insertion imported as a one-value tuple can be
+applied but cannot be reversed: it retains no previous root. Diffing two
+existing JSON documents always uses replacement for
 root changes, so those generated deltas can be undone normally.
 
 Text patches use the JavaScript UTF-16 coordinate convention. Inverse text hunks
