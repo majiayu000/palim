@@ -199,6 +199,9 @@ fn extended_apis(c: &mut Criterion) {
     merge.bench_function("apply-settings-1000", |bencher| {
         bencher.iter(|| merge_patch(black_box(&a), black_box(&change)).unwrap());
     });
+    merge.bench_function("replace-settings-1000-with-null", |bencher| {
+        bencher.iter(|| merge_patch(black_box(&a), black_box(&Value::Null)).unwrap());
+    });
     merge.finish();
 
     let mut owned = c.benchmark_group("owned");
