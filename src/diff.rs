@@ -639,12 +639,13 @@ fn array_diff(
     for (old, paired) in new_for_old.iter().enumerate() {
         if let Some(new) = paired.filter(|_| options.detect_moves || survivors[old]) {
             if !survivors[old] {
-                let value = if options.include_value_on_move {
-                    a[old].clone()
+                // json! already serializes a borrowed payload into an owned tuple.
+                let moved = if options.include_value_on_move {
+                    json!([a[old], new, 3])
                 } else {
-                    json!("")
+                    json!(["", new, 3])
                 };
-                result.insert(format!("_{old}"), json!([value, new, 3]));
+                result.insert(format!("_{old}"), moved);
             }
         } else {
             result.insert(format!("_{old}"), json!([a[old], 0, 0]));
@@ -716,12 +717,13 @@ fn array_diff(
                 }
             }
         } else {
-            let added = if child_options.node_filter.is_some() {
-                project_present(None, &b[new], child_options, &pointer(path, new))
+            let addition = if child_options.node_filter.is_some() {
+                let projected = project_present(None, &b[new], child_options, &pointer(path, new));
+                json!([projected])
             } else {
-                b[new].clone()
+                json!([b[new]])
             };
-            result.insert(new.to_string(), json!([added]));
+            result.insert(new.to_string(), addition);
         }
     }
     if result.len() == 1 {
