@@ -3,8 +3,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 pub(crate) fn apply(left: &Value, change: &Value, strict: bool) -> Result<Value, Error> {
-    delta::check_depth(left, 128)?;
-    apply_checked(left.clone(), change, strict, None)
+    apply_borrowed(left, change, strict, None)
 }
 pub(crate) fn apply_owned(left: Value, change: &Value, strict: bool) -> Result<Value, Error> {
     delta::check_depth(&left, 128)?;
@@ -15,8 +14,23 @@ pub(crate) fn apply_fuzzy(
     change: &Value,
     options: &crate::TextPatchOptions,
 ) -> Result<Value, Error> {
+    apply_borrowed(left, change, true, Some(options))
+}
+fn apply_borrowed(
+    left: &Value,
+    change: &Value,
+    strict: bool,
+    fuzzy: Option<&crate::TextPatchOptions>,
+) -> Result<Value, Error> {
     delta::check_depth(left, 128)?;
-    apply_checked(left.clone(), change, true, Some(options))
+    if let Some([old, new]) = change.as_array().map(Vec::as_slice) {
+        // Root replacement discards the input; validate it without cloning it.
+        if strict && left != old {
+            return Err(Error::new("", "replacement old value does not match"));
+        }
+        return Ok(new.clone());
+    }
+    apply_checked(left.clone(), change, strict, fuzzy)
 }
 fn apply_checked(
     left: Value,
