@@ -99,17 +99,18 @@ fn difference(left: &Value, right: &Value, path: &str) -> Result<Value, Error> {
         if previous == Some(value) {
             continue;
         }
-        let child_path = pointer(path, key);
         if value.is_null() {
             return Err(Error::new(
-                &child_path,
+                &pointer(path, key),
                 "RFC 7396 cannot assign null to an object member; null means deletion",
             ));
         }
-        changes.insert(
-            key.clone(),
-            difference(previous.unwrap_or(&Value::Null), value, &child_path)?,
-        );
+        let patch = if value.is_object() {
+            difference(previous.unwrap_or(&Value::Null), value, &pointer(path, key))?
+        } else {
+            value.clone()
+        };
+        changes.insert(key.clone(), patch);
     }
     Ok(Value::Object(changes))
 }
