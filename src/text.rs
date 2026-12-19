@@ -199,15 +199,15 @@ pub(crate) fn parse(text: &str, path: &str) -> Result<Vec<TextPatch>, Error> {
             ops: Vec::new(),
         };
         let (mut actual_old, mut actual_new) = (0usize, 0usize);
-        while lines.peek().is_some_and(|l| !l.starts_with("@@ ")) {
-            let line = lines
-                .next()
-                .ok_or_else(|| Error::new(path, "missing text operation"))?;
+        while let Some(line) = lines.next_if(|line| !line.starts_with("@@ ")) {
             let line = line
                 .strip_suffix(delimiter)
                 .or_else(|| line.strip_suffix('\n'))
                 .unwrap_or(line);
             let Some(op) = line.chars().next() else {
+                if !patch.ops.is_empty() {
+                    continue; // DMP permits empty separators after operations.
+                }
                 return Err(Error::new(path, "empty text patch operation"));
             };
             if !matches!(op, ' ' | '+' | '-') {
@@ -835,11 +835,11 @@ pub(crate) fn apply_fuzzy(
 
 pub(crate) fn reverse(text: &str, path: &str) -> Result<String, Error> {
     let mut patches = parse(text, path)?;
-    // Context from a later patch can overlap an earlier insertion. Undo in
-    // reverse chronological order so that earlier context is restored first.
     patches.reverse();
     for patch in &mut patches {
-        std::mem::swap(&mut patch.start_old, &mut patch.start_new);
+        // Undoing later hunks first restores each edit at its applied target
+        // offset, not necessarily the source offset in an imported header.
+        patch.start_old = patch.start_new;
         std::mem::swap(&mut patch.len_old, &mut patch.len_new);
         for (op, _) in &mut patch.ops {
             *op = match *op {
