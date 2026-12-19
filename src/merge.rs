@@ -60,6 +60,10 @@ pub fn compose_merge_patches(first: &Value, second: &Value) -> Result<Value, Err
 
 fn apply(target: &mut Value, patch: &Value) {
     let Value::Object(changes) = patch else {
+        // Replacing a string with identical bytes has no observable effect.
+        if matches!(patch, Value::String(next) if target.as_str() == Some(next.as_str())) {
+            return;
+        }
         *target = patch.clone();
         return;
     };
