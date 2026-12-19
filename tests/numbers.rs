@@ -16,22 +16,27 @@ fn standard_test(left: &Value, expected: &Value) -> Result<Value, palim::Error> 
     apply_json_patch(left, &operations)
 }
 
-#[cfg(not(feature = "exact-numbers"))]
 #[test]
 fn ordinary_numeric_spellings_match_value_equality_and_patch_preconditions() {
     let left = value(r#"{"params":{"ratio":0.1}}"#);
     let same = value(r#"{"params":{"ratio":0.10}}"#);
-    assert_eq!(
-        left, same,
-        "ordinary serde_json values discard trailing zeros"
-    );
+    if let Ok(expected) = std::env::var("PALIM_EXPECT_LEXEME_RETENTION") {
+        assert_eq!(left != same, expected == "1");
+    }
     assert!(
         compare(&left, &same, &CompareOptions::default())
             .unwrap()
             .differences
             .is_empty()
     );
-    assert!(diff(&left, &same).unwrap().is_none());
+    let delta = diff(&left, &same).unwrap();
+    if left == same {
+        assert!(delta.is_none());
+    } else {
+        let delta = delta.expect("native deltas retain numeric spelling changes");
+        assert_eq!(patch(&left, &delta).unwrap(), same);
+        assert_eq!(patch(&same, &reverse(&delta).unwrap()).unwrap(), left);
+    }
     let operations: Patch = serde_json::from_str(
         r#"[{"op":"test","path":"/params/ratio","value":0.10},{"op":"replace","path":"/params/ratio","value":0.25}]"#,
     ).unwrap();

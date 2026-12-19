@@ -27,9 +27,16 @@ jobs:
       - name: Formatting
         run: cargo fmt --check
       - name: Debug tests
+        env:
+          PALIM_EXPECT_LEXEME_RETENTION: '0'
         run: cargo test --locked
       - name: Tests with exact JSON numbers
         run: cargo test --features exact-numbers --locked
+      - name: Numeric tests with downstream serde_json arbitrary precision
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          PALIM_EXPECT_LEXEME_RETENTION: '1'
+        run: cargo test --locked --features serde_json/arbitrary_precision --test addition_number_alloc --test numbers
       - name: Reversible history example
         run: cargo run --example id_list_history --locked
       - name: Reversible history example with exact JSON numbers
