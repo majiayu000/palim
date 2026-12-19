@@ -55,7 +55,7 @@ pub fn diff_merge_patch(left: &Value, right: &Value) -> Result<Value, Error> {
 pub fn compose_merge_patches(first: &Value, second: &Value) -> Result<Value, Error> {
     check_depth(first, 128)?;
     check_depth(second, 128)?;
-    compose(first, second, "")
+    compose(first, second, &mut Vec::new())
 }
 
 fn apply(target: &mut Value, patch: &Value) {
@@ -119,15 +119,18 @@ fn difference(left: &Value, right: &Value, path: &str) -> Result<Value, Error> {
     Ok(Value::Object(changes))
 }
 
-fn compose(first: &Value, second: &Value, path: &str) -> Result<Value, Error> {
+fn compose<'a>(first: &Value, second: &'a Value, path: &mut Vec<&'a str>) -> Result<Value, Error> {
     let Value::Object(next) = second else {
         return Ok(second.clone());
     };
     let Value::Object(previous) = first else {
-        return Err(Error::new(
+        let path = path
+            .iter()
+            .fold(String::new(), |parent, key| pointer(&parent, key));
+        return Err(Error {
             path,
-            "RFC 7396 cannot compose an object patch after a replacement or deletion for every source",
-        ));
+            message: "RFC 7396 cannot compose an object patch after a replacement or deletion for every source".into(),
+        });
     };
     // Reserve existing keys in their original order, but do not copy a
     // value that the second patch will replace or recursively compose.
@@ -144,7 +147,13 @@ fn compose(first: &Value, second: &Value, path: &str) -> Result<Value, Error> {
         .collect();
     for (key, value) in next {
         let merged = match previous.get(key) {
-            Some(old) if value.is_object() => compose(old, value, &pointer(path, key))?,
+            Some(old) if value.is_object() => {
+                // Keep borrowed path segments; only failures need a JSON Pointer.
+                path.push(key);
+                let merged = compose(old, value, path);
+                path.pop();
+                merged?
+            }
             _ => value.clone(),
         };
         // Null remains a deletion instruction. Keep the existing owned key
