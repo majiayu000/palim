@@ -3,8 +3,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 pub(crate) fn apply(left: &Value, change: &Value, strict: bool) -> Result<Value, Error> {
-    delta::check_depth(left, 128)?;
-    apply_checked(left.clone(), change, strict, None)
+    apply_borrowed(left, change, strict, None)
 }
 pub(crate) fn apply_owned(left: Value, change: &Value, strict: bool) -> Result<Value, Error> {
     delta::check_depth(&left, 128)?;
@@ -15,8 +14,23 @@ pub(crate) fn apply_fuzzy(
     change: &Value,
     options: &crate::TextPatchOptions,
 ) -> Result<Value, Error> {
+    apply_borrowed(left, change, true, Some(options))
+}
+fn apply_borrowed(
+    left: &Value,
+    change: &Value,
+    strict: bool,
+    fuzzy: Option<&crate::TextPatchOptions>,
+) -> Result<Value, Error> {
     delta::check_depth(left, 128)?;
-    apply_checked(left.clone(), change, true, Some(options))
+    if let Some([old, new]) = change.as_array().map(Vec::as_slice) {
+        // Root replacement discards the input; validate it without cloning it.
+        if strict && left != old {
+            return Err(Error::new("", "replacement old value does not match"));
+        }
+        return Ok(new.clone());
+    }
+    apply_checked(left.clone(), change, strict, fuzzy)
 }
 fn apply_checked(
     left: Value,
@@ -92,11 +106,15 @@ fn apply_node_owned(
                 return Err(Error::new(path, "object delta requires an object"));
             };
             for (key, child) in map {
-                let current = result.remove(key);
+                // Match remove/reinsert semantics while retaining the owned key.
+                let (stored_key, current) = match result.remove_entry(key) {
+                    Some((stored_key, current)) => (Some(stored_key), Some(current)),
+                    None => (None, None),
+                };
                 if let Some(value) =
                     apply_node_owned(current, child, &pointer(path, key), strict, fuzzy)?
                 {
-                    result.insert(key.clone(), value);
+                    result.insert(stored_key.unwrap_or_else(|| key.clone()), value);
                 }
             }
             Ok(Some(Value::Object(result)))
