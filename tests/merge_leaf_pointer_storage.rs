@@ -56,3 +56,26 @@ fn changed_merge_leaves_do_not_encode_diagnostic_paths() {
         "only the emitted patch key needs a large allocation"
     );
 }
+
+#[test]
+fn changed_merge_objects_do_not_encode_diagnostic_paths() {
+    let key = "/~".repeat(64 * 1024);
+    let left = json!({(&key): {"group": {"leaf": 1}}});
+    let right = json!({(&key): {"group": {"leaf": 2}}});
+    LARGE.with(|count| count.set(Some(0)));
+    let patch = diff_merge_patch(&left, &right);
+    let large = LARGE.with(|count| count.replace(None)).unwrap();
+    let patch = patch.unwrap();
+    assert_eq!(patch, right);
+    assert_eq!(merge_patch(&left, &patch).unwrap(), right);
+    let err = diff_merge_patch(
+        &json!({"a/b":{"group":1}}),
+        &json!({"a/b":{"group":{"x~y":null}}}),
+    )
+    .unwrap_err();
+    assert_eq!(err.path, "/a~1b/group/x~0y");
+    assert_eq!(
+        large, 1,
+        "only the emitted patch key needs a large allocation"
+    );
+}
