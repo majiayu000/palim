@@ -42,7 +42,7 @@ pub fn merge_patch_in_place(source: &mut Value, patch: &Value) -> Result<(), Err
 pub fn diff_merge_patch(left: &Value, right: &Value) -> Result<Value, Error> {
     check_depth(left, 128)?;
     check_depth(right, 128)?;
-    difference(left, right, "")
+    difference(left, right)
 }
 
 /// Compose two RFC 7396 merge patches for every possible source document.
@@ -81,7 +81,7 @@ fn apply(target: &mut Value, patch: &Value) {
     }
 }
 
-fn difference(left: &Value, right: &Value, path: &str) -> Result<Value, Error> {
+fn difference(left: &Value, right: &Value) -> Result<Value, Error> {
     let Value::Object(target) = right else {
         return Ok(right.clone());
     };
@@ -99,17 +99,19 @@ fn difference(left: &Value, right: &Value, path: &str) -> Result<Value, Error> {
         if previous == Some(value) {
             continue;
         }
-        let child_path = pointer(path, key);
         if value.is_null() {
             return Err(Error::new(
-                &child_path,
+                &pointer("", key),
                 "RFC 7396 cannot assign null to an object member; null means deletion",
             ));
         }
-        changes.insert(
-            key.clone(),
-            difference(previous.unwrap_or(&Value::Null), value, &child_path)?,
-        );
+        // A pointer is needed only for a failed null assignment. Prepend
+        // this token while unwinding, leaving the escaped child path intact.
+        let change = difference(previous.unwrap_or(&Value::Null), value).map_err(|mut error| {
+            error.path.insert_str(0, &pointer("", key));
+            error
+        })?;
+        changes.insert(key.clone(), change);
     }
     Ok(Value::Object(changes))
 }
