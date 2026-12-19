@@ -1,5 +1,7 @@
+mod scalar_costs;
 use crate::{Error, Patch, PatchOperation, apply_json_patch, delta, json_equal, pointer};
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
+use scalar_costs::ScalarCosts;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
@@ -441,7 +443,7 @@ fn factorize(left: &Value, right: &Value, mut patch: Patch) -> Result<Patch, Err
     // that searching the current document cannot find a matching copy source.
     // Neither this cache nor the sequential shadow is needed until a copy can
     // actually be smaller. Advance the shadow only when a search needs it.
-    let mut scalars = HashMap::new();
+    let mut scalars = ScalarCosts::default();
     let mut loaded_scalars = 0;
     let mut source_reduction = 0;
     let mut shadow = None;
@@ -463,8 +465,8 @@ fn factorize(left: &Value, right: &Value, mut patch: Patch) -> Result<Patch, Err
                 path: destination,
             })?;
             if minimum_size < original_size {
-                let possible = if let Some(key) = scalar_key(value) {
-                    let kind = scalar_kind(value);
+                let kind = scalar_kind(value);
+                let possible = if kind != 0 {
                     if loaded_scalars & kind == 0 {
                         if loaded_scalars == 0 {
                             for previous in &patch.0 {
@@ -489,7 +491,7 @@ fn factorize(left: &Value, right: &Value, mut patch: Patch) -> Result<Patch, Err
                         }
                         loaded_scalars |= kind;
                     }
-                    scalars.get(&key).is_some_and(|cost: &usize| {
+                    scalars.get(value).is_some_and(|cost| {
                         cost.saturating_sub(source_reduction) < original_size - minimum_size
                     })
                 } else {
@@ -558,24 +560,6 @@ fn factorize(left: &Value, right: &Value, mut patch: Patch) -> Result<Patch, Err
     Ok(patch)
 }
 
-#[derive(Hash, PartialEq, Eq)]
-enum ScalarKey {
-    Null,
-    Bool(bool),
-    String(String),
-    Number(crate::numbers::NumberKey<'static>),
-}
-
-fn scalar_key(value: &Value) -> Option<ScalarKey> {
-    Some(match value {
-        Value::Null => ScalarKey::Null,
-        Value::Bool(value) => ScalarKey::Bool(*value),
-        Value::String(value) => ScalarKey::String(value.clone()),
-        Value::Number(value) => ScalarKey::Number(crate::numbers::number_key(value).into_owned()),
-        Value::Array(_) | Value::Object(_) => return None,
-    })
-}
-
 fn scalar_kind(value: &Value) -> u8 {
     match value {
         Value::Null => 1,
@@ -604,18 +588,13 @@ fn path_minimum(path: &str) -> Result<usize, Error> {
 fn collect_scalars(
     value: &Value,
     prefix: usize,
-    output: &mut HashMap<ScalarKey, usize>,
+    output: &mut ScalarCosts,
     kinds: u8,
 ) -> Result<(), Error> {
     let kind = scalar_kind(value);
     if kind != 0 {
         if kind & kinds != 0 {
-            if let Some(key) = scalar_key(value) {
-                output
-                    .entry(key)
-                    .and_modify(|cost| *cost = (*cost).min(prefix))
-                    .or_insert(prefix);
-            }
+            output.record(value, prefix);
         }
         return Ok(());
     }
