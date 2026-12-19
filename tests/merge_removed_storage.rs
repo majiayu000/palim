@@ -69,3 +69,32 @@ fn immutable_merge_preserves_in_place_member_order() {
         control.to_string()
     );
 }
+
+#[test]
+fn complete_object_removal_does_not_copy_member_names() {
+    let first = "first".repeat(14_000);
+    let second = "second".repeat(12_000);
+    let source = json!({&first: 1, &second: {"retained_in_input": true}});
+    let patch = json!({&first: null, &second: null, "not_in_source": null});
+    let mut control = source.clone();
+    merge_patch_in_place(&mut control, &patch).unwrap();
+
+    LARGE.with(|count| count.set(Some(0)));
+    let result = merge_patch(&source, &patch).unwrap();
+    let large = LARGE.with(|count| count.replace(None)).unwrap();
+    assert_eq!(result, json!({}));
+    assert_eq!(result, control);
+    assert_eq!(source[&first], 1);
+    assert_eq!(large, 0, "removed member names need not be copied");
+
+    let partial = json!({&first: null});
+    assert_eq!(
+        merge_patch(&source, &partial).unwrap(),
+        json!({&second: {"retained_in_input": true}}),
+    );
+    let replacement = json!({&first: null, &second: false});
+    assert_eq!(
+        merge_patch(&source, &replacement).unwrap(),
+        json!({&second: false})
+    );
+}

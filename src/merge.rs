@@ -20,6 +20,16 @@ fn apply_borrowed(source: &Value, patch: &Value) -> Value {
         return result;
     };
 
+    // When every original member is removed and none are added, do not
+    // allocate the intermediate member slots just to remove them.
+    if !previous.is_empty()
+        && changes.len() >= previous.len()
+        && changes.values().all(Value::is_null)
+        && previous.keys().all(|key| changes.contains_key(key))
+    {
+        return Value::Object(Map::new());
+    }
+
     // Reserve existing slots without cloning values the patch changes. Apply
     // removals in patch order to preserve Map::remove's ordering behavior.
     let mut result: Map<String, Value> = previous
