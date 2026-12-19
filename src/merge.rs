@@ -10,14 +10,42 @@ use serde_json::{Map, Value};
 pub fn merge_patch(source: &Value, patch: &Value) -> Result<Value, Error> {
     check_depth(source, 128)?;
     check_depth(patch, 128)?;
-    // Only an object patch on an object source can retain source members.
-    let mut result = if source.is_object() && patch.is_object() {
-        source.clone()
-    } else {
-        Value::Null
+    Ok(apply_borrowed(source, patch))
+}
+
+fn apply_borrowed(source: &Value, patch: &Value) -> Value {
+    let (Value::Object(previous), Value::Object(changes)) = (source, patch) else {
+        let mut result = Value::Null;
+        apply(&mut result, patch);
+        return result;
     };
-    apply(&mut result, patch);
-    Ok(result)
+
+    // Reserve existing slots without cloning values the patch changes. Apply
+    // removals in patch order to preserve Map::remove's ordering behavior.
+    let mut result: Map<String, Value> = previous
+        .iter()
+        .map(|(key, old)| {
+            let value = if changes.contains_key(key) {
+                Value::Null
+            } else {
+                old.clone()
+            };
+            (key.clone(), value)
+        })
+        .collect();
+    for (key, change) in changes {
+        if change.is_null() {
+            result.remove(key);
+        } else {
+            let value = apply_borrowed(previous.get(key).unwrap_or(&Value::Null), change);
+            if let Some(slot) = result.get_mut(key) {
+                *slot = value;
+            } else {
+                result.insert(key.clone(), value);
+            }
+        }
+    }
+    Value::Object(result)
 }
 
 /// Apply an RFC 7396 merge patch atomically to a mutable source.
