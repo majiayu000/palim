@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 mod direct;
+mod number;
+
+use number::{normalized_addition_number, normalized_number};
 
 pub(crate) use direct::direct_patch;
 
@@ -25,7 +28,7 @@ fn normalize_addition(value: &mut Value) {
         Value::Object(values) => values.values_mut().for_each(normalize_addition),
         // Use the same parser and unwrap behavior as json!(value), including
         // malformed Numbers constructed through from_string_unchecked.
-        Value::Number(number) if !normalized_number(&crate::numbers::number_text(number)) => {
+        Value::Number(number) if !normalized_addition_number(number) => {
             #[cfg(feature = "exact-numbers")]
             {
                 *number = number.as_str().parse().unwrap();
@@ -37,50 +40,6 @@ fn normalize_addition(value: &mut Value) {
         }
         _ => {}
     }
-}
-
-// Under arbitrary_precision, serde_json keeps decimal digits but lowercases E,
-// adds an exponent sign and preserves -0. Only skip its parser
-// for strings it would leave byte-for-byte unchanged; everything else still
-// uses that parser, including invalid from_string_unchecked payloads.
-fn normalized_number(raw: &str) -> bool {
-    let mut bytes = raw.as_bytes();
-    if let Some(rest) = bytes.strip_prefix(b"-") {
-        bytes = rest;
-    }
-    match bytes.first() {
-        Some(b'0') => bytes = &bytes[1..],
-        Some(b'1'..=b'9') => {
-            bytes = &bytes[1..];
-            while bytes.first().is_some_and(u8::is_ascii_digit) {
-                bytes = &bytes[1..];
-            }
-        }
-        _ => return false,
-    }
-    if let Some(rest) = bytes.strip_prefix(b".") {
-        bytes = rest;
-        if !bytes.first().is_some_and(u8::is_ascii_digit) {
-            return false;
-        }
-        while bytes.first().is_some_and(u8::is_ascii_digit) {
-            bytes = &bytes[1..];
-        }
-    }
-    if let Some(rest) = bytes.strip_prefix(b"e") {
-        bytes = rest;
-        match bytes.first() {
-            Some(b'+' | b'-') => bytes = &bytes[1..],
-            _ => return false,
-        }
-        if !bytes.first().is_some_and(u8::is_ascii_digit) {
-            return false;
-        }
-        while bytes.first().is_some_and(u8::is_ascii_digit) {
-            bytes = &bytes[1..];
-        }
-    }
-    bytes.is_empty()
 }
 
 // Standard generation need not construct reversible tuples when no
