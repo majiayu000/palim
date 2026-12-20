@@ -177,6 +177,10 @@ fn compose<'a>(first: &Value, second: &'a Value, path: &mut Vec<&'a str>) -> Res
             message: "RFC 7396 cannot compose an object patch after a replacement or deletion for every source".into(),
         });
     };
+    // An empty second object leaves an object patch unchanged.
+    if next.is_empty() {
+        return Ok(first.clone());
+    }
     // Reserve existing keys in their original order, but do not copy a
     // value that the second patch will replace or recursively compose.
     let mut combined: Map<String, Value> = previous
