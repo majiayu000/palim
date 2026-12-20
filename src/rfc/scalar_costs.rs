@@ -2,18 +2,18 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 #[derive(Hash, PartialEq, Eq)]
-enum ScalarKey {
+enum ScalarKey<'a> {
     Null,
     Bool(bool),
-    Number(crate::numbers::NumberKey<'static>),
+    Number(crate::numbers::NumberKey<'a>),
 }
 
-fn scalar_key(value: &Value) -> Option<ScalarKey> {
+fn scalar_key(value: &Value) -> Option<ScalarKey<'_>> {
     Some(match value {
         Value::Null => ScalarKey::Null,
         Value::Bool(value) => ScalarKey::Bool(*value),
         Value::String(_) => return None,
-        Value::Number(value) => ScalarKey::Number(crate::numbers::number_key(value).into_owned()),
+        Value::Number(value) => ScalarKey::Number(crate::numbers::number_key(value)),
         Value::Array(_) | Value::Object(_) => return None,
     })
 }
@@ -21,14 +21,14 @@ fn scalar_key(value: &Value) -> Option<ScalarKey> {
 #[derive(Default)]
 pub(super) struct ScalarCosts {
     strings: HashMap<String, usize>,
-    other: HashMap<ScalarKey, usize>,
+    other: HashMap<ScalarKey<'static>, usize>,
 }
 
 impl ScalarCosts {
-    pub(super) fn get(&self, value: &Value) -> Option<&usize> {
+    pub(super) fn get(&self, value: &Value) -> Option<usize> {
         match value {
-            Value::String(text) => self.strings.get(text.as_str()),
-            other => self.other.get(&scalar_key(other)?),
+            Value::String(text) => self.strings.get(text.as_str()).copied(),
+            other => self.other.get(&scalar_key(other)?).copied(),
         }
     }
 
@@ -42,8 +42,13 @@ impl ScalarCosts {
                 self.strings.insert(text.clone(), prefix);
             }
         } else if let Some(key) = scalar_key(value) {
+            let owned = match key {
+                ScalarKey::Null => ScalarKey::Null,
+                ScalarKey::Bool(value) => ScalarKey::Bool(value),
+                ScalarKey::Number(number) => ScalarKey::Number(number.into_owned()),
+            };
             self.other
-                .entry(key)
+                .entry(owned)
                 .and_modify(|cost| *cost = (*cost).min(prefix))
                 .or_insert(prefix);
         }
