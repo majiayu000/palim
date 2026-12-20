@@ -234,7 +234,10 @@ pub(crate) fn invert(change: &Value, path: &str) -> Result<Value, Error> {
                     } else {
                         json!("")
                     };
-                    result.insert(format!("_{new}"), json!([moved_value, old, 3]));
+                    result.insert(
+                        format!("_{new}"),
+                        Value::Array(vec![moved_value, old.into(), 3.into()]),
+                    );
                 } else {
                     result.insert(old.to_string(), json!([child[0]]));
                 }
