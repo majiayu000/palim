@@ -64,3 +64,28 @@ fn custom_array_matching_builds_index_paths_only_when_needed() {
         "long index path allocations={allocations}"
     );
 }
+
+#[test]
+fn scalar_moves_do_not_build_an_origin_mapping() {
+    let key = "k".repeat(1025);
+    let left = json!({(key.clone()): ["first", "second"]});
+    let right = json!({(key.clone()): ["second", "first"]});
+    let options = CompareOptions {
+        array_item_matcher: Some(Arc::new(|_, a, b| a == b)),
+        ..CompareOptions::default()
+    };
+    let (actual, allocations) = measured(|| compare(&left, &right, &options).unwrap());
+    assert!(actual.differences.is_empty());
+    assert_eq!(actual.similarity, 0.5);
+    assert_eq!(actual.visited, 10);
+    assert_eq!(actual.moves.len(), 2);
+    for (i, movement) in actual.moves.iter().enumerate() {
+        assert_eq!(movement.path, format!("/{key}/{i}"));
+        assert_eq!(movement.from, format!("/{key}/{}", 1 - i));
+    }
+    eprintln!("long index path allocations={allocations}");
+    assert!(
+        allocations <= 18,
+        "long index path allocations={allocations}"
+    );
+}
