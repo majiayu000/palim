@@ -110,7 +110,7 @@ fn render(patches: &[TextPatch]) -> String {
         ));
         for (op, text) in &patch.ops {
             result.push(*op);
-            result.push_str(&utf8_percent_encode(text, ENCODE).to_string());
+            result.extend(utf8_percent_encode(text, ENCODE));
             result.push('\n');
         }
     }
