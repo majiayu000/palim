@@ -268,17 +268,32 @@ impl Context<'_> {
                 self.node_body(path, left, right, false)
             };
         }
-        let source = self.original_path(from);
+        // Paired leaves cannot report descendant removals or moves.
+        let has_children = matches!(
+            (left, right),
+            (Some(Value::Object(_)), Some(Value::Object(_)))
+                | (Some(Value::Array(_)), Some(Value::Array(_)))
+        );
+        let mut source = (report_move || has_children).then(|| self.original_path(from));
         if report_move {
             self.change_allowed(path)?;
+            let from = if has_children {
+                source.as_ref().unwrap().clone()
+            } else {
+                source.take().unwrap()
+            };
             self.report.moves.push(ArrayMove {
-                from: source.clone(),
+                from,
                 path: path.to_owned(),
             });
             self.units += 1;
         }
         // An unordered parent suppresses its own move but not the original
         // coordinates of removed keys or ordered moves inside that parent.
+        let Some(source) = source else {
+            let equal = self.node_body(path, left, right, record)?;
+            return Ok(equal && !report_move);
+        };
         let outer = self.origin.replace((path.to_owned(), source));
         let equal = self.node_body(path, left, right, record);
         self.origin = outer;
