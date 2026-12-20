@@ -47,9 +47,9 @@ fn text_wire_escapes_without_temporary_encoded_lines() {
     map.insert("z".into(), json!(0));
     map.insert("a".into(), json!(0));
     let limit = if map.keys().next().unwrap() == "z" {
-        1450
-    } else {
         1330
+    } else {
+        1210
     };
     assert!(
         bytes < limit,

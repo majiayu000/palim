@@ -2,6 +2,7 @@
 use crate::Error;
 use imara_diff::{Algorithm, Diff, Hunk, InternedInput, Interner};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
+use std::fmt::Write;
 
 mod strict_apply;
 pub(crate) use strict_apply::apply;
@@ -91,23 +92,22 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
             .take_while(|(a, b)| a == b)
             .count()
 }
-fn coord(start: usize, length: usize) -> String {
-    if length == 0 {
-        format!("{start},0")
-    } else if length == 1 {
-        (start + 1).to_string()
-    } else {
-        format!("{},{}", start + 1, length)
+fn write_coord(result: &mut String, start: usize, length: usize) {
+    match length {
+        0 => write!(result, "{start},0"),
+        1 => write!(result, "{}", start + 1),
+        _ => write!(result, "{},{}", start + 1, length),
     }
+    .expect("formatting into a String cannot fail");
 }
 fn render(patches: &[TextPatch]) -> String {
     let mut result = String::new();
     for patch in patches {
-        result.push_str(&format!(
-            "@@ -{} +{} @@\n",
-            coord(patch.start_old, patch.len_old),
-            coord(patch.start_new, patch.len_new)
-        ));
+        result.push_str("@@ -");
+        write_coord(&mut result, patch.start_old, patch.len_old);
+        result.push_str(" +");
+        write_coord(&mut result, patch.start_new, patch.len_new);
+        result.push_str(" @@\n");
         for (op, text) in &patch.ops {
             result.push(*op);
             result.extend(utf8_percent_encode(text, ENCODE));
