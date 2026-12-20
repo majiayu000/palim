@@ -164,6 +164,19 @@ impl Context<'_> {
     fn visit(&mut self, path: &str) -> Result<(), Error> {
         self.spend(path, 1)
     }
+    fn visit_index(&mut self, parent: &str, index: usize) -> Result<(), Error> {
+        let limit = self.options.max_comparisons.unwrap_or(usize::MAX);
+        if let Some(next) = self
+            .report
+            .visited
+            .checked_add(1)
+            .filter(|next| *next <= limit)
+        {
+            self.report.visited = next;
+            return Ok(());
+        }
+        self.visit(&pointer(parent, index))
+    }
     fn spend(&mut self, path: &str, work: usize) -> Result<(), Error> {
         if self
             .options
@@ -405,7 +418,7 @@ impl Context<'_> {
             let mut edges = vec![Vec::new(); a.len()];
             for (i, left) in a.iter().enumerate() {
                 for (j, right) in b.iter().enumerate() {
-                    self.visit(&pointer(path, j))?;
+                    self.visit_index(path, j)?;
                     if matcher(path, left, right) {
                         edges[i].push(j);
                     }
