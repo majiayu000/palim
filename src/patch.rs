@@ -198,12 +198,29 @@ fn array(
     Ok(result)
 }
 
+// Simple reversible leaf edits cannot emit a path-dependent error.
+fn invert_simple_leaf(change: &Value) -> Option<Value> {
+    match change.as_array()?.as_slice() {
+        [new] => Some(json!([new, 0, 0])),
+        [old, new] => Some(json!([new, old])),
+        [old, _, marker] if marker == &json!(0) => Some(json!([old])),
+        _ => None,
+    }
+}
+
+fn invert_child(change: &Value, parent: &str, key: impl std::fmt::Display) -> Result<Value, Error> {
+    match invert_simple_leaf(change) {
+        Some(value) => Ok(value),
+        None => invert(change, &pointer(parent, key)),
+    }
+}
+
 pub(crate) fn invert(change: &Value, path: &str) -> Result<Value, Error> {
+    if let Some(value) = invert_simple_leaf(change) {
+        return Ok(value);
+    }
     match change {
         Value::Array(a) => match a.as_slice() {
-            [new] => Ok(json!([new, 0, 0])),
-            [old, new] => Ok(json!([new, old])),
-            [old, _, marker] if marker == &json!(0) => Ok(json!([old])),
             [Value::String(patch), _, marker] if marker == &json!(2) => {
                 Ok(json!([text::reverse(patch, path)?, 0, 2]))
             }
@@ -250,14 +267,14 @@ pub(crate) fn invert(change: &Value, path: &str) -> Result<Value, Error> {
                     Some(old) => *old,
                     None => delta::old_index(new, &removed, &inserted, path)?,
                 };
-                result.insert(old.to_string(), invert(child, &pointer(path, new))?);
+                result.insert(old.to_string(), invert_child(child, path, new)?);
             }
             Ok(Value::Object(result))
         }
         Value::Object(map) => {
             let result = map
                 .iter()
-                .map(|(key, child)| invert(child, &pointer(path, key)).map(|v| (key.clone(), v)))
+                .map(|(key, child)| invert_child(child, path, key).map(|v| (key.clone(), v)))
                 .collect::<Result<_, _>>()?;
             Ok(Value::Object(result))
         }
