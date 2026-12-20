@@ -169,11 +169,23 @@ fn compose<'a>(first: &Value, second: &'a Value, path: &mut Vec<&'a str>) -> Res
         return Ok(second.clone());
     };
     let Value::Object(previous) = first else {
-        let path = path
+        let bytes = path
             .iter()
-            .fold(String::new(), |parent, key| pointer(&parent, key));
+            .map(|key| 1 + key.len() + key.bytes().filter(|b| matches!(b, b'~' | b'/')).count())
+            .sum();
+        let mut escaped = String::with_capacity(bytes);
+        for key in path.iter() {
+            escaped.push('/');
+            for ch in key.chars() {
+                match ch {
+                    '~' => escaped.push_str("~0"),
+                    '/' => escaped.push_str("~1"),
+                    _ => escaped.push(ch),
+                }
+            }
+        }
         return Err(Error {
-            path,
+            path: escaped,
             message: "RFC 7396 cannot compose an object patch after a replacement or deletion for every source".into(),
         });
     };
