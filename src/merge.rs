@@ -80,7 +80,7 @@ pub fn merge_patch_in_place(source: &mut Value, patch: &Value) -> Result<(), Err
 pub fn diff_merge_patch(left: &Value, right: &Value) -> Result<Value, Error> {
     check_depth(left, 128)?;
     check_depth(right, 128)?;
-    difference(left, right, "")
+    difference(left, right, &mut Vec::new())
 }
 
 /// Compose two RFC 7396 merge patches for every possible source document.
@@ -123,7 +123,7 @@ fn apply(target: &mut Value, patch: &Value) {
     }
 }
 
-fn difference(left: &Value, right: &Value, path: &str) -> Result<Value, Error> {
+fn difference<'a>(left: &Value, right: &'a Value, path: &mut Vec<&'a str>) -> Result<Value, Error> {
     let Value::Object(target) = right else {
         return Ok(right.clone());
     };
@@ -142,13 +142,20 @@ fn difference(left: &Value, right: &Value, path: &str) -> Result<Value, Error> {
             continue;
         }
         if value.is_null() {
+            let parent = path
+                .iter()
+                .fold(String::new(), |parent, key| pointer(&parent, key));
             return Err(Error::new(
-                &pointer(path, key),
+                &pointer(&parent, key),
                 "RFC 7396 cannot assign null to an object member; null means deletion",
             ));
         }
         let patch = if value.is_object() {
-            difference(previous.unwrap_or(&Value::Null), value, &pointer(path, key))?
+            // Borrow path segments; successful branches never need diagnostic pointers.
+            path.push(key);
+            let result = difference(previous.unwrap_or(&Value::Null), value, path);
+            path.pop();
+            result?
         } else {
             value.clone()
         };
