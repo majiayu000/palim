@@ -1,4 +1,4 @@
-use super::{guard, invert_with_target};
+use super::{guard, inverse_plan::invert_with_target};
 use crate::{Error, JsonPatchApplyOptions, Patch, PatchOperation, apply_standard};
 use serde_json::Value;
 use std::borrow::Cow;
