@@ -68,7 +68,10 @@ fn node_changed(
                         // Equal primitive fields need no path allocation. A node
                         // filter still receives unchanged nodes in its usual order.
                         if options.node_filter.is_none()
-                            && matches!(old, Value::Number(_) | Value::Bool(_) | Value::Null)
+                            && matches!(
+                                old,
+                                Value::Number(_) | Value::Bool(_) | Value::Null | Value::String(_)
+                            )
                             && old == new
                         {
                             continue;
