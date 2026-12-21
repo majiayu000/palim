@@ -23,6 +23,10 @@ fn apply_borrowed(
     fuzzy: Option<&crate::TextPatchOptions>,
 ) -> Result<Value, Error> {
     delta::check_depth(left, 128)?;
+    if let Some([new]) = change.as_array().map(Vec::as_slice) {
+        // A root addition also discards the old value.
+        return Ok(new.clone());
+    }
     if let Some([old, new]) = change.as_array().map(Vec::as_slice) {
         // Root replacement discards the input; validate it without cloning it.
         if strict && left != old {
