@@ -1,4 +1,4 @@
-use crate::{Error, delta::check_depth, pointer};
+use crate::{Error, delta::check_depth};
 use serde_json::{Map, Value};
 
 /// Apply an RFC 7396 JSON Merge Patch without changing the source.
@@ -142,13 +142,14 @@ fn difference<'a>(left: &Value, right: &'a Value, path: &mut Vec<&'a str>) -> Re
             continue;
         }
         if value.is_null() {
-            let parent = path
-                .iter()
-                .fold(String::new(), |parent, key| pointer(&parent, key));
-            return Err(Error::new(
-                &pointer(&parent, key),
-                "RFC 7396 cannot assign null to an object member; null means deletion",
-            ));
+            path.push(key);
+            let escaped = escaped_path(path);
+            path.pop();
+            return Err(Error {
+                path: escaped,
+                message: "RFC 7396 cannot assign null to an object member; null means deletion"
+                    .into(),
+            });
         }
         let patch = if value.is_object() {
             // Borrow path segments; successful branches never need diagnostic pointers.
@@ -169,23 +170,8 @@ fn compose<'a>(first: &Value, second: &'a Value, path: &mut Vec<&'a str>) -> Res
         return Ok(second.clone());
     };
     let Value::Object(previous) = first else {
-        let bytes = path
-            .iter()
-            .map(|key| 1 + key.len() + key.bytes().filter(|b| matches!(b, b'~' | b'/')).count())
-            .sum();
-        let mut escaped = String::with_capacity(bytes);
-        for key in path.iter() {
-            escaped.push('/');
-            for ch in key.chars() {
-                match ch {
-                    '~' => escaped.push_str("~0"),
-                    '/' => escaped.push_str("~1"),
-                    _ => escaped.push(ch),
-                }
-            }
-        }
         return Err(Error {
-            path: escaped,
+            path: escaped_path(path),
             message: "RFC 7396 cannot compose an object patch after a replacement or deletion for every source".into(),
         });
     };
@@ -226,4 +212,23 @@ fn compose<'a>(first: &Value, second: &'a Value, path: &mut Vec<&'a str>) -> Res
         }
     }
     Ok(Value::Object(combined))
+}
+
+fn escaped_path(path: &[&str]) -> String {
+    let bytes = path
+        .iter()
+        .map(|key| 1 + key.len() + key.bytes().filter(|b| matches!(b, b'~' | b'/')).count())
+        .sum();
+    let mut escaped = String::with_capacity(bytes);
+    for key in path.iter() {
+        escaped.push('/');
+        for ch in key.chars() {
+            match ch {
+                '~' => escaped.push_str("~0"),
+                '/' => escaped.push_str("~1"),
+                _ => escaped.push(ch),
+            }
+        }
+    }
+    escaped
 }
