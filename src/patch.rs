@@ -164,6 +164,19 @@ fn array(
             ));
         }
     }
+    // With no insertions or removals (moves also have a removal), all
+    // validated indices still point at their original slots. Only touch
+    // those slots rather than rebuilding the entire owned array.
+    if parts.removals.is_empty() && parts.additions.is_empty() {
+        let mut source = source;
+        for (index, child) in parts.changes {
+            let at = pointer(path, index);
+            let slot = &mut source[index];
+            *slot = apply_node_owned(Some(slot.take()), child, &at, strict, fuzzy)?
+                .ok_or_else(|| Error::new(&at, "target array deletion is invalid"))?;
+        }
+        return Ok(source);
+    }
     let mut slots: Vec<Option<Value>> = source.into_iter().map(Some).collect();
     let mut moved = BTreeMap::new();
     for (&new, &old) in &parts.moves {

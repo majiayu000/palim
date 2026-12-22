@@ -80,8 +80,13 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci --prefix tools --ignore-scripts --no-audit --no-fund
-      - run: cargo build --release --example fixture_runner --locked
+      - run: cargo build --release --example fixture_runner --example standard_bench --locked
       - run: node tools/interop.mjs
+      - name: Example runners with stdin and native paths
+        env:
+          PALIM_FIXTURE_RUNNER: ${{ github.workspace }}/target/release/examples/fixture_runner
+          PALIM_STANDARD_BENCH: ${{ github.workspace }}/target/release/examples/standard_bench
+        run: python3 -m unittest discover -v -s tests -p 'palim_*.py'
 
   fuzz:
     name: Structured fuzzing (60 seconds)

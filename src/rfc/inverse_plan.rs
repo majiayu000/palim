@@ -1,36 +1,74 @@
-use super::{contains, decode, parent};
+use super::{contains, parent, resolve};
 use crate::{Error, Patch, PatchOperation, delta, pointer};
+use json_patch::{AddOperation, RemoveOperation, ReplaceOperation, jsonptr::Pointer};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
 pub(super) fn invert_with_target(left: &Value, patch: &Patch) -> Result<(Patch, Value), Error> {
     delta::check_depth(left, 128)?;
     let mut shadow = left.clone();
-    let mut groups = Vec::new();
+    let mut inverse = Vec::new();
     for (index, op) in patch.0.iter().enumerate() {
-        let inverse = match op {
-            PatchOperation::Add(op) => undo_add(&shadow, op.path.as_str(), None),
-            PatchOperation::Copy(op) => undo_add(&shadow, op.path.as_str(), None),
-            PatchOperation::Remove(op) => old_operation(&shadow, "add", op.path.as_str()),
-            PatchOperation::Replace(op) => old_operation(&shadow, "replace", op.path.as_str()),
-            PatchOperation::Test(_) => Ok(Vec::new()),
-            PatchOperation::Move(op) => undo_move(&shadow, op.from.as_str(), op.path.as_str()),
-        };
-        // Execute the original operation first so malformed patches preserve
-        // its real error, operation index and path rather than an inverse error.
+        let undo = record_inverse(&shadow, op, &mut inverse);
+        // Validate the original step before reporting any inverse error.
         crate::apply_json_patch_step(&mut shadow, op, index)?;
-        groups.push(inverse?);
+        undo?;
     }
-    Ok((Patch(groups.into_iter().rev().flatten().collect()), shadow))
+    inverse.reverse();
+    Ok((Patch(inverse), shadow))
 }
 
-fn old_operation(before: &Value, op: &str, path: &str) -> Result<Vec<PatchOperation>, Error> {
-    let value = before
-        .pointer(path)
-        .ok_or_else(|| Error::new(path, "inverse source is missing"))?;
-    Ok(vec![decode(
-        json!({"op": op, "path": path, "value": value}),
-    )?])
+// Keep json!'s payload normalization, without a temporary operation object.
+fn replacement(path: &Pointer, value: &Value) -> PatchOperation {
+    PatchOperation::Replace(ReplaceOperation {
+        path: path.to_owned(),
+        value: json!(value),
+    })
+}
+
+// Store operations in reverse execution order, then reverse the whole patch
+// once. A move must undo the destination before reinserting the source.
+fn record_inverse(
+    before: &Value,
+    op: &PatchOperation,
+    inverse: &mut Vec<PatchOperation>,
+) -> Result<(), Error> {
+    let path = op.path();
+    let old = |p: &Pointer| {
+        p.resolve(before)
+            .map_err(|_| Error::new(p.as_str(), "inverse source is missing"))
+    };
+    let reinsert = |p: &Pointer| -> Result<_, Error> {
+        Ok(PatchOperation::Add(AddOperation {
+            path: p.to_owned(),
+            value: json!(old(p)?),
+        }))
+    };
+    let undo = match op {
+        PatchOperation::Test(_) => return Ok(()),
+        PatchOperation::Remove(_) => reinsert(path)?,
+        PatchOperation::Replace(_) => replacement(path, old(path)?),
+        PatchOperation::Add(_) | PatchOperation::Copy(_) => undo_add(before, path, None)?,
+        PatchOperation::Move(m) => {
+            if m.from == m.path {
+                return Ok(());
+            }
+            // Restoring an overwritten ancestor also restores the source.
+            if m.from.starts_with(path)
+                && path
+                    .parent()
+                    .is_none_or(|p| p.resolve(before).is_ok_and(Value::is_object))
+            {
+                replacement(path, old(path)?)
+            } else {
+                let destination = undo_add(before, path, Some(m.from.as_str()))?;
+                inverse.push(reinsert(&m.from)?);
+                destination
+            }
+        }
+    };
+    inverse.push(undo);
+    Ok(())
 }
 
 // Translate a lookup in the document after a removal to the original document.
@@ -46,7 +84,7 @@ fn before_removal_path<'a>(
     let Some((container, removed_index)) = removed.rsplit_once('/') else {
         return Ok(Cow::Borrowed(path));
     };
-    if !before.pointer(container).is_some_and(Value::is_array)
+    if !resolve(before, container).is_some_and(Value::is_array)
         || path == container
         || !contains(container, path)
     {
@@ -75,63 +113,43 @@ fn before_removal_path<'a>(
 
 fn undo_add(
     before: &Value,
-    path: &str,
+    path: &Pointer,
     removed: Option<&str>,
-) -> Result<Vec<PatchOperation>, Error> {
-    let Some(container_path) = parent(path) else {
-        return old_operation(before, "replace", "");
+) -> Result<PatchOperation, Error> {
+    let Some((container, token)) = path.split_back() else {
+        return Ok(replacement(path, before));
     };
-    let lookup_parent = before_removal_path(before, container_path, removed)?;
-    let container = before
-        .pointer(&lookup_parent)
-        .ok_or_else(|| Error::new(path, "inverse destination parent is missing"))?;
-    if let Value::Array(values) = container {
-        let token = path.rsplit_once('/').map(|(_, token)| token).unwrap_or("");
-        let actual_path = if token == "-" {
-            let same_array_removal =
-                removed.is_some_and(|removed| parent(removed) == Some(container_path));
+    let lookup_parent = before_removal_path(before, container.as_str(), removed)?;
+    let parent_value = resolve(before, &lookup_parent)
+        .ok_or_else(|| Error::new(path.as_str(), "inverse destination parent is missing"))?;
+    if let Value::Array(values) = parent_value {
+        let actual_path = if token.encoded() == "-" {
+            let same_array = removed.is_some_and(|p| parent(p) == Some(container.as_str()));
             let index = values
                 .len()
-                .checked_sub(usize::from(same_array_removal))
-                .ok_or_else(|| Error::new(path, "invalid append index"))?;
-            pointer(container_path, index)
+                .checked_sub(usize::from(same_array))
+                .ok_or_else(|| Error::new(path.as_str(), "invalid append index"))?;
+            let mut actual = container.to_owned();
+            actual.push_back(index);
+            actual
         } else {
             path.to_owned()
         };
-        return Ok(vec![decode(json!({"op": "remove", "path": actual_path}))?]);
+        return Ok(PatchOperation::Remove(RemoveOperation {
+            path: actual_path,
+        }));
     }
-    if !container.is_object() {
+    if !parent_value.is_object() {
         return Err(Error::new(
-            path,
+            path.as_str(),
             "inverse destination parent is not a container",
         ));
     }
-    let lookup = before_removal_path(before, path, removed)?;
-    match before.pointer(&lookup) {
-        Some(value) => Ok(vec![decode(
-            json!({"op": "replace", "path": path, "value": value}),
-        )?]),
-        None => Ok(vec![decode(json!({"op": "remove", "path": path}))?]),
-    }
-}
-
-fn undo_move(
-    before: &Value,
-    source: &str,
-    destination: &str,
-) -> Result<Vec<PatchOperation>, Error> {
-    if source == destination {
-        return Ok(Vec::new());
-    }
-    // An object/root destination can overwrite an ancestor containing the
-    // source. Restoring that whole value also restores the removed descendant.
-    if contains(destination, source)
-        && parent(destination)
-            .is_none_or(|parent| before.pointer(parent).is_some_and(Value::is_object))
-    {
-        return old_operation(before, "replace", destination);
-    }
-    let mut result = undo_add(before, destination, Some(source))?;
-    result.extend(old_operation(before, "add", source)?);
-    Ok(result)
+    let lookup = before_removal_path(before, path.as_str(), removed)?;
+    Ok(match resolve(before, &lookup) {
+        Some(value) => replacement(path, value),
+        None => PatchOperation::Remove(RemoveOperation {
+            path: path.to_owned(),
+        }),
+    })
 }

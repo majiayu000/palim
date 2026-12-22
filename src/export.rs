@@ -4,14 +4,15 @@ use json_patch::{
     jsonptr::{PointerBuf, Token},
 };
 use serde_json::{Value, json};
-use std::collections::HashSet;
 
 mod direct;
+mod disjoint;
 mod number;
 
-use number::{normalized_addition_number, normalized_number};
-
 pub(crate) use direct::direct_patch;
+pub(crate) use disjoint::disjoint_array_patch;
+use disjoint::replace_disjoint;
+use number::{normalized_addition_number, normalized_number};
 
 // Reuse the existing Map structure instead of serde_json::to_value's generic
 // serializer and per-entry insertion, then keep its numeric normalization.
@@ -39,87 +40,6 @@ fn normalize_addition(value: &mut Value) {
             }
         }
         _ => {}
-    }
-}
-
-// Standard generation need not construct reversible tuples when no
-// primitive item can survive. Containers and caller-defined pairing stay on
-// the native matching path. Check the first target before allocating a set so
-// that common reorders usually return immediately.
-pub(crate) fn disjoint_array_patch(
-    left: &Value,
-    right: &Value,
-    positional: bool,
-) -> Result<Option<Patch>, Error> {
-    let (Some(source), Some(target)) = (left.as_array(), right.as_array()) else {
-        return Ok(None);
-    };
-    if let Some(first) = target.first() {
-        if first.is_array() || first.is_object() || source.contains(first) {
-            return Ok(None);
-        }
-    }
-    if let Some(first) = source.first() {
-        if first.is_array() || first.is_object() || target.contains(first) {
-            return Ok(None);
-        }
-    }
-    if source
-        .iter()
-        .chain(target)
-        .any(|value| value.is_array() || value.is_object())
-    {
-        return Ok(None);
-    }
-    crate::diff::check_array_capacity(source, target, "")?;
-    let originals: HashSet<_> = source.iter().collect();
-    if target.iter().any(|value| originals.contains(value)) {
-        return Ok(None);
-    }
-    let mut output = Vec::new();
-    if positional {
-        replace_disjoint(source, target, &PointerBuf::new(), &mut output);
-    } else {
-        output.reserve(source.len() + target.len());
-        for index in (0..source.len()).rev() {
-            output.push(PatchOperation::Remove(RemoveOperation {
-                path: child(&PointerBuf::new(), index),
-            }));
-        }
-        for (index, value) in target.iter().enumerate() {
-            output.push(PatchOperation::Add(AddOperation {
-                path: child(&PointerBuf::new(), index),
-                value: value.clone(),
-            }));
-        }
-    }
-    Ok(Some(Patch(output)))
-}
-
-fn replace_disjoint(
-    source: &[Value],
-    target: &[Value],
-    path: &PointerBuf,
-    out: &mut Vec<PatchOperation>,
-) {
-    let overlap = source.len().min(target.len());
-    out.reserve(source.len().max(target.len()));
-    for (index, value) in target.iter().take(overlap).enumerate() {
-        out.push(PatchOperation::Replace(ReplaceOperation {
-            path: child(path, index),
-            value: value.clone(),
-        }));
-    }
-    for index in (overlap..source.len()).rev() {
-        out.push(PatchOperation::Remove(RemoveOperation {
-            path: child(path, index),
-        }));
-    }
-    for (index, value) in target.iter().enumerate().skip(overlap) {
-        out.push(PatchOperation::Add(AddOperation {
-            path: child(path, index),
-            value: value.clone(),
-        }));
     }
 }
 
