@@ -81,10 +81,12 @@ fn node_changed(
                         }
                     }
                     None => {
-                        let child_path = pointer(path, key);
                         if options.node_filter.is_none() {
                             delta.insert(key.clone(), json!([old, 0, 0]));
-                        } else if let Some(retained) =
+                            continue;
+                        }
+                        let child_path = pointer(path, key);
+                        if let Some(retained) =
                             filtered_child(Some(old), None, options, &child_path)
                         {
                             // The retained subtree has already been filtered. Diff it
