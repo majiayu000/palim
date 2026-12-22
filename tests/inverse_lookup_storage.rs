@@ -63,7 +63,7 @@ fn inverse_borrows_unchanged_destination_lookups() {
         assert_eq!(apply_json_patch(&after, &inverse).unwrap(), before);
         large
     });
-    assert_eq!(offsets, [11, 11], "large inverse allocations");
+    assert_eq!(offsets, [7, 7], "large inverse allocations");
 }
 
 #[test]
