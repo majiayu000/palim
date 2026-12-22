@@ -67,23 +67,24 @@ fn operation_counts(patch: &Patch) -> BTreeMap<&'static str, usize> {
 }
 
 fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args().collect();
+    let args: Vec<_> = std::env::args_os().collect();
     if args.len() < 3 {
         return Err(
             "usage: standard_bench ENGINE FILE [--task pipeline|export|apply|inverse] [--dry-run]"
                 .into(),
         );
     }
-    let engine = &args[1];
+    // Interpret selectors as UTF-8 without narrowing the filesystem path.
+    let engine = args[1].to_str().ok_or("engine is not valid UTF-8")?;
     let mut dry_run = false;
     let mut task = "pipeline";
     let mut index = 3;
     while index < args.len() {
-        match args[index].as_str() {
+        match args[index].to_str().ok_or("option is not valid UTF-8")? {
             "--dry-run" => dry_run = true,
             "--task" if index + 1 < args.len() => {
                 index += 1;
-                task = &args[index];
+                task = args[index].to_str().ok_or("task is not valid UTF-8")?;
             }
             flag => return Err(format!("unknown or incomplete argument: {flag}").into()),
         }
@@ -95,7 +96,7 @@ fn main() -> Result<()> {
     if (task == "export" || task == "inverse") && engine != "plain" {
         return Err("export and inverse are native API tasks; select engine plain".into());
     }
-    if task == "apply" && !["plain", "json-patch"].contains(&engine.as_str()) {
+    if task == "apply" && !["plain", "json-patch"].contains(&engine) {
         return Err(
             "application compares plain and typed json-patch on identical supplied operations"
                 .into(),
