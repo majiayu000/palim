@@ -89,3 +89,30 @@ fn scalar_moves_do_not_build_an_origin_mapping() {
         "long index path allocations={allocations}"
     );
 }
+
+#[test]
+fn augmenting_path_visits_do_not_allocate_diagnostic_paths() {
+    let key = "k".repeat(1025);
+    let value = json!({(key.clone()): vec!["same"; 32]});
+    let options = CompareOptions {
+        unordered: Some(Arc::new(|_| true)),
+        array_item_matcher: Some(Arc::new(|_, a, b| a == b)),
+        ..CompareOptions::default()
+    };
+    let (report, allocations) = measured(|| compare(&value, &value, &options).unwrap());
+    assert_eq!(report.similarity, 1.0);
+    assert!(report.differences.is_empty());
+    assert!(report.moves.is_empty());
+    assert_eq!(report.visited, 1586);
+    let constrained = CompareOptions {
+        max_comparisons: Some(1028),
+        ..options
+    };
+    let error = compare(&value, &value, &constrained).unwrap_err();
+    assert_eq!(error.path, format!("/{key}/1"));
+    eprintln!("long index path allocations={allocations}");
+    assert!(
+        allocations < 150,
+        "long index path allocations={allocations}"
+    );
+}

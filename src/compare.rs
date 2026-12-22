@@ -621,7 +621,7 @@ impl Context<'_> {
             let mut destination = None;
             'search: while let Some(i) = queue.pop_front() {
                 for &j in &edges[i] {
-                    self.visit(&pointer(path, target_index(j)))?;
+                    self.visit_index(path, target_index(j))?;
                     if seen_right[j] == start {
                         continue;
                     }
