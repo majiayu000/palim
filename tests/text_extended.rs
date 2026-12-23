@@ -438,3 +438,49 @@ fn borrowed_line_tokens_keep_character_hunks_and_utf16_headers() {
     assert_eq!(patch(&left, &delta).unwrap(), right);
     assert_eq!(unpatch(&right, &delta).unwrap(), left);
 }
+
+#[test]
+fn fuzzy_hunks_track_the_utf16_length_of_retained_context() {
+    use palim::{TextPatchOptions, apply_text_patch};
+    let text = "@@ -1,11 +1,11 @@\n abc \n-OLD\n+NEW\n  xyz\n@@ -19,4 +19,4 @@\n-LAST\n+DONE\n";
+    let options = TextPatchOptions {
+        max_distance: 0,
+        max_error_ratio: 0.2,
+    };
+    for (source, expected) in [
+        ("abc OLD xyz-------LAST", "abc NEW xyz-------DONE"),
+        ("ab😀c OLD xyz-------LAST", "ab😀c NEW xyz-------DONE"),
+        ("ac OLD xyz-------LAST", "ac NEW xyz-------DONE"),
+        ("abc OL😀D xyz-------LAST", "abc NEW xyz-------DONE"),
+    ] {
+        assert_eq!(apply_text_patch(source, text, &options).unwrap(), expected);
+    }
+}
+
+#[test]
+fn fuzzy_backward_hunks_keep_the_start_displacement() {
+    use palim::{TextPatchOptions, apply_text_patch};
+    let text = "@@ -12,11 +12,11 @@\n abc \n-OLD\n+NEW\n  xyz\n@@ -1,4 +1,4 @@\n-LAST\n+DONE\n";
+    let options = TextPatchOptions {
+        max_distance: 0,
+        max_error_ratio: 0.2,
+    };
+    assert_eq!(
+        apply_text_patch("LAST-------ab😀c OLD xyz", text, &options).unwrap(),
+        "DONE-------ab😀c NEW xyz"
+    );
+}
+
+#[test]
+fn fuzzy_overlapping_hunks_keep_the_start_displacement() {
+    use palim::{TextPatchOptions, apply_text_patch};
+    let text = "@@ -1,11 +1,11 @@\n abc \n-OLD\n+NEW\n  xyz\n@@ -5,3 +5,3 @@\n-NEW\n+FIN\n";
+    let options = TextPatchOptions {
+        max_distance: 0,
+        max_error_ratio: 0.2,
+    };
+    assert_eq!(
+        apply_text_patch("abc OLD xy😀z-------LAST", text, &options).unwrap(),
+        "abc FIN xy😀z-------LAST"
+    );
+}
