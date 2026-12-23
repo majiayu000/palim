@@ -354,14 +354,6 @@ impl Context<'_> {
         }
     }
     fn close_numbers(&mut self, path: &str, a: &Number, b: &Number) -> Result<bool, Error> {
-        if self.options.absolute_tolerance == 0.0 && self.options.relative_tolerance == 0.0 {
-            if a == b {
-                return Ok(true);
-            }
-            self.spend(path, crate::numbers::number_text(a).len())?;
-            self.spend(path, crate::numbers::number_text(b).len())?;
-            return Ok(crate::numbers::numbers_equal(a, b));
-        }
         crate::numbers::within_tolerance(
             a,
             b,
