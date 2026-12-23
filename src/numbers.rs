@@ -121,6 +121,17 @@ pub(crate) fn within_tolerance(
     spend(left_text.len())?;
     let right_text = number_text(right);
     spend(right_text.len())?;
+    if absolute == 0.0 && relative == 0.0 {
+        // Keep the integral equality fast path after charging the same work
+        // as ordinary exact comparison. Nonintegral operands can reuse the
+        // decimal text already formatted for budget accounting.
+        if let (Some(left), Some(right)) = (left.as_i128(), right.as_i128()) {
+            return Ok(left == right);
+        }
+        if let (Some(left), Some(right)) = (left.as_u128(), right.as_u128()) {
+            return Ok(left == right);
+        }
+    }
     let left = number_key_text(&left_text);
     let right = number_key_text(&right_text);
     if left == right {

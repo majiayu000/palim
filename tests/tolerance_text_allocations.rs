@@ -65,3 +65,22 @@ fn allocations_on_other_threads_do_not_affect_the_counter() {
         assert_eq!(CALLS.replace(None), Some(0));
     });
 }
+
+#[test]
+fn exact_scalar_comparison_reuses_budgeted_decimal_text() {
+    let left = json!(1);
+    let right = json!(1.0);
+    let options = CompareOptions::default();
+    CALLS.set(Some(0));
+    let report = compare(&left, &right, &options).unwrap();
+    let count = CALLS.replace(None).unwrap();
+    assert!(report.differences.is_empty());
+    assert_eq!(report.visited, 5);
+    eprintln!("{count} allocations");
+    assert!(count <= 4, "{count} allocations");
+    let exhausted = CompareOptions {
+        max_comparisons: Some(4),
+        ..options
+    };
+    assert!(compare(&left, &right, &exhausted).is_err());
+}
