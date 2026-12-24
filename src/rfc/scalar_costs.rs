@@ -42,15 +42,17 @@ impl ScalarCosts {
                 self.strings.insert(text.clone(), prefix);
             }
         } else if let Some(key) = scalar_key(value) {
+            // Exact decimal keys can borrow their digits for lookup. Only
+            // construct an owned key when inserting or lowering its cost.
+            if self.other.get(&key).is_some_and(|cost| *cost <= prefix) {
+                return;
+            }
             let owned = match key {
                 ScalarKey::Null => ScalarKey::Null,
                 ScalarKey::Bool(value) => ScalarKey::Bool(value),
                 ScalarKey::Number(number) => ScalarKey::Number(number.into_owned()),
             };
-            self.other
-                .entry(owned)
-                .and_modify(|cost| *cost = (*cost).min(prefix))
-                .or_insert(prefix);
+            self.other.insert(owned, prefix);
         }
     }
 }
