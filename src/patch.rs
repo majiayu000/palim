@@ -245,14 +245,25 @@ pub(crate) fn invert(change: &Value, path: &str) -> Result<Value, Error> {
         },
         Value::Object(map) if delta::is_array(map) => {
             let parts = delta::parts(map, path)?;
-            let removed: Vec<_> = parts.removals.keys().copied().collect();
-            let mut inserted: Vec<_> = parts
-                .additions
+            // Only edits to surviving, non-moved items need rank mapping.
+            // Pure structural edits and moved-item edits already carry indices.
+            let (removed, inserted) = if parts
+                .changes
                 .keys()
-                .chain(parts.moves.keys())
-                .copied()
-                .collect();
-            inserted.sort_unstable();
+                .any(|new| !parts.moves.contains_key(new))
+            {
+                let removed: Vec<_> = parts.removals.keys().copied().collect();
+                let mut inserted: Vec<_> = parts
+                    .additions
+                    .keys()
+                    .chain(parts.moves.keys())
+                    .copied()
+                    .collect();
+                inserted.sort_unstable();
+                (removed, inserted)
+            } else {
+                (Vec::new(), Vec::new())
+            };
             let mut result = Map::new();
             result.insert("_t".into(), json!("a"));
             for (&old, child) in &parts.removals {
