@@ -1,4 +1,7 @@
 //! Development harness: JSON inputs on stdin/file, machine-readable checks and timings.
+//! Apply fixtures require an explicit delta (null means unchanged). An absent
+//! upstream inverse does not invalidate the forward check, but cannot count as
+//! a successful inverse check.
 use palim::{
     Delta, DiffOptions, DiffPatcher, TextPatchOptions, apply_json_patch, patch, patch_fuzzy,
     reverse,
@@ -15,10 +18,11 @@ fn run(dp: &DiffPatcher, input: &Value, mode: &str) -> Result<Value> {
         .get("right")
         .ok_or("missing right document in fixture")?;
     let delta = if mode == "apply" {
-        if input["delta"].is_null() {
+        let supplied = input.get("delta").ok_or("missing delta in apply fixture")?;
+        if supplied.is_null() {
             None
         } else {
-            Some(Delta::from_value(input["delta"].clone())?)
+            Some(Delta::from_value(supplied.clone())?)
         }
     } else {
         dp.diff(a, b)?
@@ -44,10 +48,13 @@ fn run(dp: &DiffPatcher, input: &Value, mode: &str) -> Result<Value> {
     let mut output =
         json!({"name":input["name"],"ok":true,"patch_bytes":bytes,"delta":delta,"inverse":inverse});
     if mode == "apply" {
-        let decoded = if input["inverse"].is_null() {
-            Ok(None)
-        } else {
-            Delta::from_value(input["inverse"].clone()).map(Some)
+        let decoded = match input.get("inverse") {
+            Some(Value::Null) => Ok(None),
+            Some(value) => Delta::from_value(value.clone()).map(Some),
+            None => Err(palim::Error {
+                path: String::new(),
+                message: "missing upstream inverse in apply fixture".to_owned(),
+            }),
         };
         output["upstream_inverse_valid"] = json!(decoded.is_ok());
         let upstream = decoded
@@ -148,6 +155,44 @@ fn run(dp: &DiffPatcher, input: &Value, mode: &str) -> Result<Value> {
 #[cfg(test)]
 mod fixture_fields_tests {
     use super::*;
+
+    #[test]
+    fn apply_rejects_missing_delta() {
+        let dp = DiffPatcher::default();
+        let omitted_delta = json!({"left": null, "right": null, "inverse": null});
+        let result = run(&dp, &omitted_delta, "apply");
+        assert!(result.is_err(), "absent delta counted as successful no-op");
+        assert!(result.unwrap_err().to_string().contains("delta"));
+    }
+
+    #[test]
+    fn apply_distinguishes_absent_inverse_from_explicit_noop() {
+        let dp = DiffPatcher::default();
+        let omitted_inverse = json!({"left": 1, "right": 1, "delta": null});
+        let report = run(&dp, &omitted_inverse, "apply").unwrap();
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["upstream_inverse_valid"], false);
+        assert_eq!(report["upstream_inverse_ok"], false);
+        assert_eq!(report["upstream_inverse_zero_error_fuzzy_ok"], false);
+        assert_eq!(report["upstream_inverse_fuzzy_ok"], false);
+        assert!(
+            report["upstream_inverse_error"]
+                .as_str()
+                .unwrap()
+                .contains("inverse")
+        );
+
+        let noop = json!({"left": 1, "right": 1, "delta": null, "inverse": null});
+        let report = run(&dp, &noop, "apply").unwrap();
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["upstream_inverse_valid"], true);
+        assert_eq!(report["upstream_inverse_ok"], true);
+
+        let change = json!({"left": 1, "right": 2, "delta": [1,2], "inverse": [2,1]});
+        let report = run(&dp, &change, "apply").unwrap();
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["upstream_inverse_ok"], true);
+    }
 
     #[test]
     fn missing_documents_are_not_treated_as_json_null() {
