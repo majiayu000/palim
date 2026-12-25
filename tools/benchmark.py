@@ -60,8 +60,16 @@ def main():
             r=run(cmd);r.setdefault('name',c['name']);r.setdefault('engine',engine);results.append(r)
             print(c['name'],engine,'ok' if r['ok'] else r.get('error'),flush=True)
         dump(OUT/'comparison.json',results)
-    environment={key:subprocess.check_output(cmd,text=True).strip() for key,cmd in [('rustc',['rustc','-Vv']),('node',['node','-v']),('cpu',['sysctl','-n','machdep.cpu.brand_string'])]}
-    environment.update(platform=platform.platform(),date=time.strftime('%Y-%m-%d'),fixture_sha256=manifest,
+    environment={key:subprocess.check_output(cmd,text=True).strip() for key,cmd in [('rustc',['rustc','-Vv']),('node',['node','-v'])]}
+    # The macOS brand sysctl does not exist on Linux. CPU branding is optional;
+    # keep architecture separately rather than labelling it as a model name.
+    environment['cpu']=None
+    if platform.system()=='Darwin':
+        try:
+            environment['cpu']=subprocess.check_output(['sysctl','-n','machdep.cpu.brand_string'],text=True).strip() or None
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    environment.update(platform=platform.platform(),machine=platform.machine(),date=time.strftime('%Y-%m-%d'),fixture_sha256=manifest,
         crates_snapshot_source='https://crates.io/api/v1/crates?page=1&per_page=100 (snapshot 2026-09-30)',
         crates_snapshot_sha256=hashlib.sha256((ROOT/'tools/crates-snapshot.json').read_bytes()).hexdigest())
     dump(OUT/'benchmark-environment.json',environment)
