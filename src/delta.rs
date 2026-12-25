@@ -40,7 +40,9 @@ pub(crate) fn index(key: &str, path: &str) -> Result<usize, Error> {
     let value = key
         .parse::<usize>()
         .map_err(|_| Error::new(path, "invalid array index"))?;
-    if value.to_string() != key {
+    // Parsing already validates decimal digits and range; only a leading
+    // plus or redundant zero can produce a noncanonical spelling.
+    if key.starts_with('+') || (key.len() > 1 && key.starts_with('0')) {
         return Err(Error::new(path, "array index must be canonical decimal"));
     }
     Ok(value)
