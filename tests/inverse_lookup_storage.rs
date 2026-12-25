@@ -63,7 +63,7 @@ fn inverse_borrows_unchanged_destination_lookups() {
         assert_eq!(apply_json_patch(&after, &inverse).unwrap(), before);
         large
     });
-    assert_eq!(offsets, [7, 7], "large inverse allocations");
+    assert_eq!(offsets, [6, 6], "large inverse allocations");
 }
 
 #[test]
@@ -84,4 +84,40 @@ fn inverse_translates_shifted_array_destination_with_empty_key() {
         ])
     );
     assert_eq!(apply_json_patch(&after, &inverse).unwrap(), before);
+}
+
+#[test]
+fn inverse_object_lookup_preserves_decoded_keys_and_missing_destinations() {
+    for (key, token) in [
+        ("", ""),
+        ("a/b", "a~1b"),
+        ("~1", "~01"),
+        ("世界", "世界"),
+        ("-", "-"),
+    ] {
+        for occupied in [false, true] {
+            let mut object = serde_json::Map::new();
+            if occupied {
+                object.insert(key.to_owned(), json!("previous"));
+            }
+            let before = json!([42, {"other": 5}, object]);
+            let destination = format!("/1/{token}");
+            let patch: Patch = serde_json::from_value(json!([
+                {"op":"move","from":"/0","path":destination}
+            ]))
+            .unwrap();
+            let inverse = invert_json_patch(&before, &patch).unwrap();
+            let destination_undo = if occupied {
+                json!({"op":"replace","path":destination,"value":"previous"})
+            } else {
+                json!({"op":"remove","path":destination})
+            };
+            assert_eq!(
+                serde_json::to_value(&inverse).unwrap(),
+                json!([destination_undo, {"op":"add","path":"/0","value":42}])
+            );
+            let after = apply_json_patch(&before, &patch).unwrap();
+            assert_eq!(apply_json_patch(&after, &inverse).unwrap(), before);
+        }
+    }
 }
