@@ -34,6 +34,16 @@ fn apply_borrowed(
         }
         return Ok(new.clone());
     }
+    if let Some([Value::String(patch), _, marker]) = change.as_array().map(Vec::as_slice) {
+        if marker == &json!(2) {
+            let current = left
+                .as_str()
+                .ok_or_else(|| Error::new("", "text patch requires a string"))?;
+            // The text engines borrow their source. Avoid copying the entire
+            // root only to borrow that temporary copy again.
+            return apply_text_node(current, patch, "", fuzzy);
+        }
+    }
     apply_checked(left.clone(), change, strict, fuzzy)
 }
 fn apply_checked(
@@ -92,10 +102,7 @@ fn apply_node_owned(
                 let Some(Value::String(current)) = left else {
                     return Err(Error::new(path, "text patch requires a string"));
                 };
-                Ok(Some(Value::String(match fuzzy {
-                    Some(options) => text::apply_fuzzy(&current, patch, path, options)?,
-                    None => text::apply(&current, patch, path)?,
-                })))
+                apply_text_node(&current, patch, path, fuzzy).map(Some)
             }
             _ => Err(Error::new(path, "invalid leaf delta")),
         },
@@ -126,6 +133,18 @@ fn apply_node_owned(
         _ => Err(Error::new(path, "invalid delta")),
     }
 }
+fn apply_text_node(
+    current: &str,
+    patch: &str,
+    path: &str,
+    fuzzy: Option<&crate::TextPatchOptions>,
+) -> Result<Value, Error> {
+    Ok(Value::String(match fuzzy {
+        Some(options) => text::apply_fuzzy(current, patch, path, options)?,
+        None => text::apply(current, patch, path)?,
+    }))
+}
+
 fn array(
     source: Vec<Value>,
     change: &Map<String, Value>,
