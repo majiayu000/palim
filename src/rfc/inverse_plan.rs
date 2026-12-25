@@ -1,5 +1,5 @@
 use super::{contains, parent, resolve};
-use crate::{Error, Patch, PatchOperation, delta, pointer};
+use crate::{Error, Patch, PatchOperation, delta};
 use json_patch::{
     AddOperation, RemoveOperation, ReplaceOperation,
     jsonptr::{Pointer, PointerBuf},
@@ -109,7 +109,11 @@ fn before_removal_path<'a>(
     let index = index
         .checked_add(1)
         .ok_or_else(|| Error::new(path, "array index overflow"))?;
-    let mut translated = pointer(container, index);
+    // The container and remainder are already escaped. Reserve the entire
+    // translated pointer, including up to 20 decimal digits, before copying.
+    let mut translated = String::with_capacity(container.len() + 1 + 20 + remainder.len());
+    translated.push_str(container);
+    write!(translated, "/{index}").expect("writing to String cannot fail");
     translated.push_str(remainder);
     Ok(Cow::Owned(translated))
 }
