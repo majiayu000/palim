@@ -557,6 +557,12 @@ impl Context<'_> {
         match value {
             Value::Array(values) => {
                 0_u8.hash(&mut hasher);
+                if let [child] = values.as_slice() {
+                    [self.fingerprint(&pointer(path, 0), child)?]
+                        .as_slice()
+                        .hash(&mut hasher);
+                    return Ok(hasher.finish());
+                }
                 let mut children = Vec::with_capacity(values.len());
                 for (i, value) in values.iter().enumerate() {
                     children.push(self.fingerprint(&pointer(path, i), value)?);
@@ -566,6 +572,14 @@ impl Context<'_> {
             }
             Value::Object(values) => {
                 1_u8.hash(&mut hasher);
+                if values.len() == 1 {
+                    if let Some((key, child)) = values.iter().next() {
+                        [(key, self.fingerprint(&pointer(path, key), child)?)]
+                            .as_slice()
+                            .hash(&mut hasher);
+                        return Ok(hasher.finish());
+                    }
+                }
                 let mut children = Vec::with_capacity(values.len());
                 for (key, value) in values {
                     children.push((key, self.fingerprint(&pointer(path, key), value)?));
