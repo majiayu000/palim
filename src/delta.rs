@@ -141,15 +141,22 @@ pub(crate) fn parts<'a>(map: &'a Map<String, Value>, path: &str) -> Result<Array
         if key == "_t" {
             continue;
         }
-        let p = pointer(path, key);
+        // Valid indices need no diagnostic pointer. Preserve the full escaped
+        // path if parsing fails, including the original index prefix.
+        let at_index = |mut error: Error| {
+            error.path = pointer(path, key);
+            error
+        };
         if let Some(old) = key.strip_prefix('_') {
-            let old = index(old, &p)?;
+            let old = index(old, "").map_err(at_index)?;
             result.removals.insert(old, value);
             if value.get(2) == Some(&json!(3)) {
-                result.moves.insert(target(&value[1], &p)?, old);
+                result
+                    .moves
+                    .insert(target(&value[1], "").map_err(at_index)?, old);
             }
         } else {
-            let new = index(key, &p)?;
+            let new = index(key, "").map_err(at_index)?;
             if value.as_array().is_some_and(|a| a.len() == 1) {
                 result.additions.insert(new, &value[0]);
             } else {
@@ -245,5 +252,35 @@ mod depth_tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod array_parts_tests {
+    use super::*;
+
+    #[test]
+    fn parts_preserve_index_and_destination_error_paths() {
+        for (key, entry, message) in [
+            (
+                "_01",
+                json!([false, 0, 0]),
+                "array index must be canonical decimal",
+            ),
+            ("_x~/", json!([false, 0, 0]), "invalid array index"),
+            ("0~/", json!([false]), "invalid array index"),
+            (
+                "_0",
+                json!([false, -1, 3]),
+                "move destination must be a nonnegative integer",
+            ),
+        ] {
+            let map = Map::from_iter([(key.to_owned(), entry)]);
+            let Err(error) = parts(&map, "/parent~1") else {
+                panic!("malformed parts were accepted")
+            };
+            assert_eq!(error.path, pointer("/parent~1", key));
+            assert_eq!(error.message, message);
+        }
     }
 }
