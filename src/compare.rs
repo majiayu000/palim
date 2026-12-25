@@ -501,6 +501,12 @@ impl Context<'_> {
                     unkeyed_right.push(j);
                 }
             }
+            // Already paired keyed items keep their identities. If either
+            // unkeyed side is empty there are no candidate edges to traverse,
+            // so avoid building the graph and its augmenting-path workspace.
+            if unkeyed_left.is_empty() || unkeyed_right.is_empty() {
+                return Ok(pairs);
+            }
             let mut edges = vec![Vec::new(); unkeyed_left.len()];
             for (ii, &i) in unkeyed_left.iter().enumerate() {
                 for (jj, &j) in unkeyed_right.iter().enumerate() {
