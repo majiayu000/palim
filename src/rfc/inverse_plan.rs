@@ -150,14 +150,15 @@ fn undo_add(
             path: actual_path,
         }));
     }
-    if !parent_value.is_object() {
+    let Value::Object(values) = parent_value else {
         return Err(Error::new(
             path.as_str(),
             "inverse destination parent is not a container",
         ));
-    }
-    let lookup = before_removal_path(before, path.as_str(), removed)?;
-    Ok(match resolve(before, &lookup) {
+    };
+    // The parent already accounts for any array shift. Resolve only the
+    // final decoded key instead of translating and traversing the full path again.
+    Ok(match values.get(token.decoded().as_ref()) {
         Some(value) => replacement(path, value),
         None => PatchOperation::Remove(RemoveOperation {
             path: path.to_owned(),

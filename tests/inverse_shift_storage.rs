@@ -62,5 +62,5 @@ fn shifted_inverse_lookup_reserves_full_encoded_path() {
     let after = apply_json_patch(&before, &patch).unwrap();
     assert_eq!(apply_json_patch(&after, &inverse).unwrap(), before);
     eprintln!("shifted pointer large allocations: {count}");
-    assert_eq!(count, 23);
+    assert_eq!(count, 19);
 }
