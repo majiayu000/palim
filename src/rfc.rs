@@ -1,6 +1,8 @@
+mod pointer_costs;
 mod scalar_costs;
 use crate::{Error, Patch, PatchOperation, apply_json_patch, delta, json_equal, pointer};
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
+use pointer_costs::{key_minimum, path_minimum};
 use scalar_costs::ScalarCosts;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -571,21 +573,6 @@ fn scalar_kind(value: &Value) -> u8 {
     }
 }
 
-fn numeric_token(token: &str) -> bool {
-    !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn path_minimum(path: &str) -> Result<usize, Error> {
-    // Array insertions/removals can shorten decimal indices. Treat every
-    // numeric token as one digit, even numeric object keys, for a safe bound.
-    let mut shortest = String::with_capacity(path.len());
-    for token in path.split('/').skip(1) {
-        shortest.push('/');
-        shortest.push_str(if numeric_token(token) { "0" } else { token });
-    }
-    bytes(&shortest).map(|size| size - 2)
-}
-
 fn collect_scalars(
     value: &Value,
     prefix: usize,
@@ -607,11 +594,7 @@ fn collect_scalars(
         }
         Value::Object(values) => {
             for (key, child) in values {
-                let suffix = if numeric_token(key) {
-                    2
-                } else {
-                    bytes(&pointer("", key))? - 2
-                };
+                let suffix = key_minimum(key)?;
                 collect_scalars(child, prefix + suffix, output, kinds)?;
             }
         }
