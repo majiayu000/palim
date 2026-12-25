@@ -1,8 +1,11 @@
 use super::{contains, parent, resolve};
 use crate::{Error, Patch, PatchOperation, delta, pointer};
-use json_patch::{AddOperation, RemoveOperation, ReplaceOperation, jsonptr::Pointer};
+use json_patch::{
+    AddOperation, RemoveOperation, ReplaceOperation,
+    jsonptr::{Pointer, PointerBuf},
+};
 use serde_json::{Value, json};
-use std::borrow::Cow;
+use std::{borrow::Cow, fmt::Write};
 
 pub(super) fn invert_with_target(left: &Value, patch: &Patch) -> Result<(Patch, Value), Error> {
     delta::check_depth(left, 128)?;
@@ -129,9 +132,13 @@ fn undo_add(
                 .len()
                 .checked_sub(usize::from(same_array))
                 .ok_or_else(|| Error::new(path.as_str(), "invalid append index"))?;
-            let mut actual = container.to_owned();
-            actual.push_back(index);
-            actual
+            // The encoded parent is already valid. Reserve enough space for
+            // the separator and numeric token before copying a long path.
+            let mut actual = String::with_capacity(container.as_str().len() + 1 + 20);
+            actual.push_str(container.as_str());
+            write!(actual, "/{index}").expect("writing to String cannot fail");
+            PointerBuf::parse(actual)
+                .map_err(|error| Error::new(path.as_str(), error.to_string()))?
         } else {
             path.to_owned()
         };
