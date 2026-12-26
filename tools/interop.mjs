@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { create } from 'jsondiffpatch/with-text-diffs';
 import fast from 'fast-json-patch';
 const root = new URL('../', import.meta.url);
-const path = s => new URL(s, root).pathname;
+const path = s => fileURLToPath(new URL(s, root));
 const dp = create({ objectHash: v => v?.id === undefined ? undefined : JSON.stringify(v.id), textDiff: { minLength: 1 } });
 const clone = structuredClone;
 let seed = 20260930;
