@@ -12,13 +12,12 @@ import hashlib
 import json
 import os
 import platform
-import re
 import signal
 import subprocess
 import time
 from pathlib import Path
 
-from benchmark import inputs
+from benchmark import inputs, peak_rss_mib, rss_timer
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINES = ("json-patch", "plain", "optimized", "guarded", "optimized-guarded")
@@ -106,7 +105,7 @@ def run(engine, fixture, task, dry_run):
     cmd = [str(ROOT / "target/release/examples/standard_bench"), engine, str(fixture), "--task", task]
     if dry_run:
         cmd.append("--dry-run")
-    timer = ["/usr/bin/time", "-l" if platform.system() == "Darwin" else "-v"]
+    timer = rss_timer()
     started = time.monotonic()
     process = subprocess.Popen(timer + cmd, cwd=ROOT, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -125,11 +124,7 @@ def run(engine, fixture, task, dry_run):
     result = json.loads(stdout.strip().splitlines()[-1])
     if not result.get("ok"):
         raise RuntimeError(f"incorrect patch: {engine}/{fixture.stem}")
-    pattern = (r"(\d+)\s+maximum resident set size" if platform.system() == "Darwin"
-               else r"Maximum resident set size \(kbytes\):\s*(\d+)")
-    match = re.search(pattern, stderr)
-    result["rss_mib"] = (int(match[1]) / (1024 ** 2 if platform.system() == "Darwin" else 1024)
-                         if match else None)
+    result["rss_mib"] = peak_rss_mib(timer, stderr)
     result["process_seconds"] = time.monotonic() - started
     return result
 
@@ -190,7 +185,8 @@ def main():
         }[args.task],
         "sampling": "20 warmups, >=25ms calibration (cap 16384 iterations), 10 raw samples per process",
         "repetitions": 1 if args.dry_run else 3,
-        "rss_method": "whole process peak; includes runtime, verification, warmup and samples",
+        "rss_method": ("whole process peak; includes runtime, verification, warmup and samples"
+                       if rss_timer() else None),
         "engine_semantics": {
             "json-patch": "typed json_patch::diff; positional arrays; no added guards",
             "plain": "DiffPatcher::diff_json_patch; ID matching; factorize/rationalize/tests=false",
