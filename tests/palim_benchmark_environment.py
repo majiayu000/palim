@@ -14,7 +14,7 @@ import benchmark
 
 
 class BenchmarkEnvironment(unittest.TestCase):
-    def complete_run(self, system, brand=None):
+    def complete_run(self, system, brand=None, *, runner_ok=True):
         case = {"name": "synthetic", "left": 1, "right": 2, "skip_js": False}
         commands = []
 
@@ -33,7 +33,7 @@ class BenchmarkEnvironment(unittest.TestCase):
             out = root / "results"
             with (patch.object(benchmark, "ROOT", root), patch.object(benchmark, "OUT", out),
                   patch.object(benchmark, "inputs", return_value=[case]),
-                  patch.object(benchmark, "run", side_effect=lambda cmd: {"ok": True}),
+                  patch.object(benchmark, "run", side_effect=lambda cmd: {"ok": runner_ok}),
                   patch.object(benchmark.platform, "system", return_value=system),
                   patch.object(benchmark.platform, "platform", return_value=system),
                   patch.object(benchmark.platform, "machine", return_value="test-arch"),
@@ -46,6 +46,14 @@ class BenchmarkEnvironment(unittest.TestCase):
             self.assertEqual(report["machine"], "test-arch")
             self.assertIn("synthetic", report["fixture_sha256"])
             return report, commands
+
+    def test_optimized_python_still_exits_after_failed_measurement(self):
+        probe = ("from palim_benchmark_environment import BenchmarkEnvironment\n"
+                 "BenchmarkEnvironment().complete_run('Linux', runner_ok=False)")
+        failed = subprocess.run([sys.executable, "-O", "-c", probe], cwd=Path(__file__).parent,
+                                capture_output=True, text=True)
+        self.assertEqual(failed.returncode, 1, failed.stdout)
+        self.assertEqual(failed.stderr.strip(), "a measured benchmark failed verification")
 
     def test_linux_does_not_probe_macos_brand(self):
         report, commands = self.complete_run("Linux")
