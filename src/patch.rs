@@ -65,6 +65,17 @@ fn apply_node(
     path: &str,
     strict: bool,
 ) -> Result<Option<Value>, Error> {
+    // A moved value can be replaced before its payload is stored in the
+    // inverse. Validate the borrowed old value rather than cloning a payload
+    // that the replacement immediately discards.
+    if let Some([old, new]) = change.as_array().map(Vec::as_slice) {
+        let current =
+            left.ok_or_else(|| Error::new(path, "replacement targets a missing value"))?;
+        if strict && current != old {
+            return Err(Error::new(path, "replacement old value does not match"));
+        }
+        return Ok(Some(new.clone()));
+    }
     apply_node_owned(left.cloned(), change, path, strict, None)
 }
 fn apply_node_owned(
@@ -183,11 +194,22 @@ fn array(
             ));
         }
     }
-    // With no insertions or removals (moves also have a removal), all
-    // validated indices still point at their original slots. Only touch
-    // those slots rather than rebuilding the entire owned array.
-    if parts.removals.is_empty() && parts.additions.is_empty() {
+    // Without insertions or moves, compact the owned buffer in place before
+    // applying edits at their validated target indices.
+    if parts.moves.is_empty() && parts.additions.is_empty() {
         let mut source = source;
+        if !parts.removals.is_empty() {
+            let mut removals = parts.removals.keys().copied().peekable();
+            let mut index = 0;
+            source.retain(|_| {
+                let keep = removals.peek() != Some(&index);
+                if !keep {
+                    removals.next();
+                }
+                index += 1;
+                keep
+            });
+        }
         for (index, child) in parts.changes {
             let at = pointer(path, index);
             let slot = &mut source[index];
