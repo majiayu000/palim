@@ -14,7 +14,7 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools"
 class InteropPaths(unittest.TestCase):
     def test_encoded_checkout_reaches_native_runner_with_generated_input(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "Palim #1 %2F 测试"
+            root = Path(tmp).resolve() / "Palim #1 %2F 测试"
             tools = root / "tools"
             tools.mkdir(parents=True)
             shutil.copy2(TOOLS / "interop.mjs", tools)
