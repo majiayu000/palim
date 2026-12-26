@@ -164,7 +164,7 @@ impl Context<'_> {
     fn visit(&mut self, path: &str) -> Result<(), Error> {
         self.spend(path, 1)
     }
-    fn visit_index(&mut self, parent: &str, index: usize) -> Result<(), Error> {
+    fn visit_child(&mut self, parent: &str, segment: impl std::fmt::Display) -> Result<(), Error> {
         let limit = self.options.max_comparisons.unwrap_or(usize::MAX);
         if let Some(next) = self
             .report
@@ -175,7 +175,7 @@ impl Context<'_> {
             self.report.visited = next;
             return Ok(());
         }
-        self.visit(&pointer(parent, index))
+        self.visit(&pointer(parent, segment))
     }
     fn spend(&mut self, path: &str, work: usize) -> Result<(), Error> {
         if self
@@ -240,6 +240,37 @@ impl Context<'_> {
         record: bool,
     ) -> Result<bool, Error> {
         self.node_moving(path, left, right, record, None)
+    }
+    fn node_child(
+        &mut self,
+        parent: &str,
+        segment: impl std::fmt::Display,
+        left: Option<&Value>,
+        right: Option<&Value>,
+        record: bool,
+    ) -> Result<bool, Error> {
+        // An equal nonnumeric leaf has no output path. Only construct it
+        // for an exhausted budget, or if a callback needs the actual path.
+        // Numeric comparisons retain their decimal accounting work.
+        if self.options.node_filter.is_none()
+            && self.options.custom_equal.is_none()
+            && matches!(left, Some(Value::Null | Value::Bool(_) | Value::String(_)))
+        {
+            if left == right {
+                self.visit_child(parent, segment)?;
+                if record {
+                    self.units += 1;
+                    self.equal_units += 1;
+                }
+                return Ok(true);
+            }
+            // A nonnumeric leaf cannot require descendant comparison.
+            // Avoid comparing a changed string twice on the fallback path.
+            let path = pointer(parent, segment);
+            self.visit(&path)?;
+            return self.leaf(&path, left, right, false, record);
+        }
+        self.node(&pointer(parent, segment), left, right, record)
     }
     fn node_moving(
         &mut self,
@@ -324,7 +355,7 @@ impl Context<'_> {
                 }
                 let mut equal = true;
                 for (key, value) in a {
-                    equal &= self.node(&pointer(path, key), Some(value), b.get(key), record)?;
+                    equal &= self.node_child(path, key, Some(value), b.get(key), record)?;
                     if !record && !equal {
                         return Ok(false);
                     }
@@ -380,7 +411,7 @@ impl Context<'_> {
         if !unordered && !identity {
             let mut equal = true;
             for i in 0..a.len().max(b.len()) {
-                equal &= self.node(&pointer(path, i), a.get(i), b.get(i), record)?;
+                equal &= self.node_child(path, i, a.get(i), b.get(i), record)?;
                 if !record && !equal {
                     return Ok(false);
                 }
@@ -425,7 +456,7 @@ impl Context<'_> {
             let mut edges = vec![Vec::new(); a.len()];
             for (i, left) in a.iter().enumerate() {
                 for (j, right) in b.iter().enumerate() {
-                    self.visit_index(path, j)?;
+                    self.visit_child(path, j)?;
                     if matcher(path, left, right) {
                         edges[i].push(j);
                     }
@@ -633,7 +664,7 @@ impl Context<'_> {
             let mut destination = None;
             'search: while let Some(i) = queue.pop_front() {
                 for &j in &edges[i] {
-                    self.visit_index(path, target_index(j))?;
+                    self.visit_child(path, target_index(j))?;
                     if seen_right[j] == start {
                         continue;
                     }
