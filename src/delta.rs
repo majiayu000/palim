@@ -54,7 +54,7 @@ pub(crate) fn target(value: &Value, path: &str) -> Result<usize, Error> {
         .ok_or_else(|| Error::new(path, "move destination must be a nonnegative integer"))
 }
 pub(crate) fn is_array(map: &Map<String, Value>) -> bool {
-    map.get("_t") == Some(&json!("a"))
+    map.get("_t").and_then(Value::as_str) == Some("a")
 }
 
 // These leaf tuples are valid without any path-dependent validation.
