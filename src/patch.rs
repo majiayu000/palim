@@ -194,11 +194,22 @@ fn array(
             ));
         }
     }
-    // With no insertions or removals (moves also have a removal), all
-    // validated indices still point at their original slots. Only touch
-    // those slots rather than rebuilding the entire owned array.
-    if parts.removals.is_empty() && parts.additions.is_empty() {
+    // Without insertions or moves, compact the owned buffer in place before
+    // applying edits at their validated target indices.
+    if parts.moves.is_empty() && parts.additions.is_empty() {
         let mut source = source;
+        if !parts.removals.is_empty() {
+            let mut removals = parts.removals.keys().copied().peekable();
+            let mut index = 0;
+            source.retain(|_| {
+                let keep = removals.peek() != Some(&index);
+                if !keep {
+                    removals.next();
+                }
+                index += 1;
+                keep
+            });
+        }
         for (index, child) in parts.changes {
             let at = pointer(path, index);
             let slot = &mut source[index];
