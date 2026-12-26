@@ -178,7 +178,7 @@ def main():
         "task": args.task, "engines": engines,
         "cargo_lock_sha256": sha256(ROOT / "Cargo.lock"),
         "source_sha256": {str(file.relative_to(ROOT)): sha256(file)
-                          for file in sorted((ROOT / "src").glob("*.rs"))},
+                          for file in sorted((ROOT / "src").rglob("*.rs")) if file.is_file()},
         "runner_sha256": sha256(ROOT / "examples/standard_bench.rs"),
         "script_sha256": sha256(Path(__file__).resolve()),
         "binary_sha256": sha256(ROOT / "target/release/examples/standard_bench"),
