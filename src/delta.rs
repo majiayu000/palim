@@ -57,19 +57,31 @@ pub(crate) fn is_array(map: &Map<String, Value>) -> bool {
     map.get("_t") == Some(&json!("a"))
 }
 
+// These leaf tuples are valid without any path-dependent validation.
+fn simple_leaf(fields: &[Value]) -> bool {
+    match fields {
+        [_] | [_, _] => true,
+        [_, zero, marker] => zero == &json!(0) && marker == &json!(0),
+        _ => false,
+    }
+}
+
+fn validate_complex_leaf(fields: &[Value], path: &str) -> Result<(), Error> {
+    match fields {
+        [Value::String(patch), zero, marker] if zero == &json!(0) && marker == &json!(2) => {
+            text::parse(patch, path).map(|_| ())
+        }
+        _ => Err(Error::new(path, "invalid leaf delta")),
+    }
+}
+
 pub(crate) fn validate(value: &Value, path: &str, depth: usize) -> Result<(), Error> {
     if depth >= 128 {
         return Err(Error::new(path, "delta nesting exceeds 128"));
     }
     match value {
-        Value::Array(fields) => match fields.as_slice() {
-            [_] | [_, _] => Ok(()),
-            [_, zero, marker] if zero == &json!(0) && marker == &json!(0) => Ok(()),
-            [Value::String(patch), zero, marker] if zero == &json!(0) && marker == &json!(2) => {
-                text::parse(patch, path).map(|_| ())
-            }
-            _ => Err(Error::new(path, "invalid leaf delta")),
-        },
+        Value::Array(fields) if simple_leaf(fields) => Ok(()),
+        Value::Array(fields) => validate_complex_leaf(fields, path),
         Value::Object(map) if is_array(map) => {
             let mut destinations = BTreeSet::new();
             for (key, child) in map {
@@ -116,7 +128,16 @@ pub(crate) fn validate(value: &Value, path: &str, depth: usize) -> Result<(), Er
         }
         Value::Object(map) => {
             for (key, child) in map {
-                validate(child, &pointer(path, key), depth + 1)?;
+                // Simple member edits have no diagnostic path to report unless
+                // the validation depth limit itself is exceeded.
+                match child {
+                    Value::Array(fields) if depth + 1 < 128 => {
+                        if !simple_leaf(fields) {
+                            validate_complex_leaf(fields, &pointer(path, key))?;
+                        }
+                    }
+                    _ => validate(child, &pointer(path, key), depth + 1)?,
+                }
             }
             Ok(())
         }
