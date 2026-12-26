@@ -195,7 +195,10 @@ pub(crate) fn old_index(
 
 pub(crate) fn strip_old(value: &Value) -> Value {
     match value {
-        Value::Array(a) if a.len() == 2 => json!([0, a[1]]),
+        // Preserve serde_json numeric normalization without reserializing the payload.
+        Value::Array(a) if a.len() == 2 => {
+            Value::Array(vec![json!(0), crate::export::copy_addition(&a[1])])
+        }
         Value::Array(a) if a.len() == 3 && a[2] == json!(0) => json!([0, 0, 0]),
         Value::Object(map) => Value::Object(
             map.iter()
