@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="palim-fix-bench-") as temporary:
         built = run(["cargo", "build", "--release", "--offline"], cwd=project)
         environment["builds"][label] = {"command": "cargo build --release --offline", "exit_code": 0, "stderr": built.stderr, "lock_sha256": sha(project / "Cargo.lock")}
         binaries[label] = project / "target/release/palim-performance-fixes-probe"
-        environment["versions"][label] = {"commit":run(["git","rev-parse","HEAD"],cwd=source).stdout.strip(),"source_sha256":{str(p.relative_to(source)):sha(p) for p in sorted((source/"src").glob("*.rs"))},"manifest_sha256":sha(source/"Cargo.toml"),"lock_sha256":sha(source/"Cargo.lock"),"binary_sha256":sha(binaries[label])}
+        environment["versions"][label] = {"commit":run(["git","rev-parse","HEAD"],cwd=source).stdout.strip(),"source_sha256":{str(p.relative_to(source)):sha(p) for p in sorted((source/"src").rglob("*.rs")) if p.is_file()},"manifest_sha256":sha(source/"Cargo.toml"),"lock_sha256":sha(source/"Cargo.lock"),"binary_sha256":sha(binaries[label])}
         print(f"built {label} in its own target", flush=True)
     paths = {}
     for name, fixture in fixtures.items():
