@@ -1,0 +1,113 @@
+"""The comparison driver must reject synthetic bad results even under -O."""
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+DRIVER = Path(__file__).resolve().parents[1] / "tools" / "performance-fixes.py"
+FROZEN = "results/standard-benchmark-pipeline-20260930T214341.446185Z/fixtures"
+
+
+def synthetic_driver(kind, root):
+    """Exercise the actual driver while substituting only external executables."""
+    baseline, candidate, out = (root / name for name in ("baseline", "candidate", "results"))
+    for source in (baseline, candidate):
+        (source / "src").mkdir(parents=True)
+        (source / "src/lib.rs").write_text("// mock source\n")
+        (source / "Cargo.lock").write_text("# mock lock\n")
+        (source / "Cargo.toml").write_text("# mock manifest\n")
+    frozen = baseline / FROZEN
+    frozen.mkdir(parents=True)
+    for name in ("small-config-edit", "disjoint-2000", "rotate-2000", "ambiguous-ids-2000"):
+        (frozen / f"{name}.json").write_text(json.dumps({"left": 1, "right": 2}))
+
+    repeats = {}
+
+    def run(args, cwd=None, **kwargs):
+        command = str(args[0])
+        if command == "rustc":
+            return subprocess.CompletedProcess(args, 0, "mock rustc", "")
+        if command == "git":
+            return subprocess.CompletedProcess(args, 0, "mock commit", "")
+        if command == "cargo":
+            binary = Path(cwd) / "target/release/palim-performance-fixes-probe"
+            binary.parent.mkdir(parents=True, exist_ok=True)
+            binary.write_text("mock binary")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        binary = Path(command)
+        mode, fixture = args[1:]
+        case = json.loads(Path(fixture).read_text())["name"]
+        version = binary.parents[2].name
+        key = (case, version)
+        repeats[key] = repeats.get(key, 0) + 1
+        row = dict(case=case, mode=mode, median_ms=1, wire_bytes=2, operations=1,
+                   output={"same": True}, roundtrip_verified=True)
+        if kind == "bad-roundtrip" and case == "small-config-edit" and version == "fixed":
+            row["roundtrip_verified"] = False
+        if kind == "unstable" and case == "small-config-edit" and version == "fixed" and repeats[key] == 2:
+            row["output"] = {"same": False}
+        if kind == "cross-version-difference" and case == "small-config-edit" and version == "fixed":
+            row["output"] = {"same": False}
+        return subprocess.CompletedProcess(args, 0, json.dumps(row), "")
+
+    with patch("platform.platform", return_value="synthetic"), patch.object(subprocess, "run", side_effect=run), patch.object(
+        sys, "argv", [str(DRIVER), str(baseline), str(candidate), str(out)]
+    ):
+        runpy.run_path(str(DRIVER), run_name="__main__")
+
+
+class ComparisonVerification(unittest.TestCase):
+    def execute(self, kind, optimized):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = subprocess.run(
+                [sys.executable, *(["-O"] if optimized else []), __file__,
+                 "--synthetic-driver", kind, str(root)], text=True, capture_output=True
+            )
+            report = root / "results" / "summary.json"
+            if report.exists():
+                return result, json.loads(report.read_text())
+            return result, None
+
+    def test_bad_roundtrip_is_fatal(self):
+        for optimized in (False, True):
+            with self.subTest(optimized=optimized):
+                result, summary = self.execute("bad-roundtrip", optimized)
+                self.assertNotEqual(result.returncode, 0)
+                if optimized:
+                    self.assertIn("roundtrip verification failed", result.stderr)
+                self.assertIsNone(summary)
+
+    def test_unstable_repeats_are_fatal(self):
+        for optimized in (False, True):
+            with self.subTest(optimized=optimized):
+                result, summary = self.execute("unstable", optimized)
+                self.assertNotEqual(result.returncode, 0)
+                if optimized:
+                    self.assertIn("inconsistent repeated output", result.stderr)
+                self.assertIsNone(summary)
+
+    def test_valid_repeats_and_cross_version_differences(self):
+        for kind in ("valid", "cross-version-difference"):
+            with self.subTest(kind=kind):
+                normal, first = self.execute(kind, False)
+                optimized, second = self.execute(kind, True)
+                self.assertEqual(normal.returncode, 0, normal.stderr)
+                self.assertEqual(optimized.returncode, 0, optimized.stderr)
+                self.assertEqual(first, second)
+                self.assertTrue(all(record["roundtrip_verified"] for record in first["records"]))
+                self.assertEqual(len(first["records"]), 6 * len(first["comparison"]))
+                changed = [row["case"] for row in first["comparison"] if not row["identical_output"]]
+                self.assertEqual(changed, ["small-config-edit"] if kind == "cross-version-difference" else [])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--synthetic-driver":
+        synthetic_driver(sys.argv[2], Path(sys.argv[3]))
+    else:
+        unittest.main()

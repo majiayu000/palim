@@ -138,7 +138,8 @@ with tempfile.TemporaryDirectory(prefix="palim-fix-bench-") as temporary:
                 row = json.loads(measured.stdout)
                 row["output_sha256"] = hashlib.sha256(json.dumps(row.pop("output"),sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
                 row.update(version=label, repeat=repeat+1)
-                assert row["roundtrip_verified"]
+                if not row["roundtrip_verified"]:
+                    raise RuntimeError(f"{label}/{name}/{mode} repeat {repeat + 1}: roundtrip verification failed")
                 records.append(row)
         print(f"completed process repeat {repeat+1}/3", flush=True)
 
@@ -148,7 +149,8 @@ for name, mode in modes.items():
     for label in ["baseline","fixed"]:
         selected=[r for r in records if r["case"]==name and r["version"]==label]
         row[label] = {"median_ms":statistics.median(r["median_ms"] for r in selected),"process_medians_ms":[r["median_ms"] for r in selected],"bytes":selected[0]["wire_bytes"],"operations":selected[0]["operations"]}
-        assert all(r["output_sha256"]==selected[0]["output_sha256"] for r in selected)
+        if not all(r["output_sha256"] == selected[0]["output_sha256"] for r in selected):
+            raise RuntimeError(f"{label}/{name}/{mode}: inconsistent repeated output")
     old = next(r["output_sha256"] for r in records if r["case"]==name and r["version"]=="baseline")
     new = next(r["output_sha256"] for r in records if r["case"]==name and r["version"]=="fixed")
     row["identical_output"] = old == new
