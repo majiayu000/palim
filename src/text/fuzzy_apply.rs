@@ -91,14 +91,7 @@ fn anchor_match(
 // Map boundaries of the expected old fragment into the nearby actual fragment.
 // Unchanged runs remain exact; changed runs are mapped monotonically so extra
 // baseline context is preserved rather than replaced by the patch's old text.
-fn alignment(old: &[char], actual: &[char], path: &str) -> Result<(Vec<usize>, usize), Error> {
-    if old
-        .len()
-        .checked_add(actual.len())
-        .is_none_or(|n| n >= i32::MAX as usize)
-    {
-        return Err(Error::new(path, "text exceeds sequence index capacity"));
-    }
+fn alignment(old: &[char], actual: &[char]) -> (Vec<usize>, usize) {
     let mut interner = Interner::new(old.len() + actual.len());
     let before = old.iter().map(|c| interner.intern(*c)).collect();
     let after = actual.iter().map(|c| interner.intern(*c)).collect();
@@ -134,7 +127,7 @@ fn alignment(old: &[char], actual: &[char], path: &str) -> Result<(Vec<usize>, u
     for (i, mapped) in map.iter_mut().enumerate().skip(before) {
         *mapped = after + i - before;
     }
-    Ok((map, errors))
+    (map, errors)
 }
 
 // Prefer the complete context when it still exists. The two bounded searches
@@ -305,28 +298,50 @@ pub(crate) fn apply_fuzzy(
             (start, end)
         };
         let actual = &result[start..end];
-        let (map, errors) = alignment(&old, actual, path)?;
-        if errors as f64 > old.len().max(1) as f64 * options.max_error_ratio {
-            return Err(Error::new(path, "text patch exceeds max_error_ratio"));
+        // Keep the same sequence length boundary for both paths.
+        if old
+            .len()
+            .checked_add(actual.len())
+            .is_none_or(|n| n >= i32::MAX as usize)
+        {
+            return Err(Error::new(path, "text exceeds sequence index capacity"));
         }
-        let mut replacement = Vec::new();
-        let (mut old_cursor, mut actual_cursor) = (0usize, 0usize);
-        for (op, value) in patch.ops {
-            let at = map[old_cursor];
-            replacement.extend_from_slice(&actual[actual_cursor..at]);
-            actual_cursor = at;
-            if op == '+' {
-                replacement.extend(value.chars());
-                continue;
+        let replacement = if exact.is_some() {
+            // A complete match (including a relocated match) already establishes
+            // that every old scalar is identical. Avoid constructing a diff
+            // interner, token arrays and an identity alignment for it.
+            let mut replacement = Vec::with_capacity(patch.len_new);
+            for (op, value) in patch.ops {
+                if op != '-' {
+                    replacement.extend(value.chars());
+                }
             }
-            old_cursor += value.chars().count();
-            let end = map[old_cursor];
-            if op == ' ' {
-                replacement.extend_from_slice(&actual[actual_cursor..end]);
+            replacement
+        } else {
+            let (map, errors) = alignment(&old, actual);
+            if errors as f64 > old.len().max(1) as f64 * options.max_error_ratio {
+                return Err(Error::new(path, "text patch exceeds max_error_ratio"));
             }
-            actual_cursor = end;
-        }
-        replacement.extend_from_slice(&actual[actual_cursor..]);
+            let mut replacement = Vec::new();
+            let (mut old_cursor, mut actual_cursor) = (0usize, 0usize);
+            for (op, value) in patch.ops {
+                let at = map[old_cursor];
+                replacement.extend_from_slice(&actual[actual_cursor..at]);
+                actual_cursor = at;
+                if op == '+' {
+                    replacement.extend(value.chars());
+                    continue;
+                }
+                old_cursor += value.chars().count();
+                let end = map[old_cursor];
+                if op == ' ' {
+                    replacement.extend_from_slice(&actual[actual_cursor..end]);
+                }
+                actual_cursor = end;
+            }
+            replacement.extend_from_slice(&actual[actual_cursor..]);
+            replacement
+        };
         offset = coords[start] as i128 - patch.start_new as i128;
         // Local edits retained in the replacement context can shift a later,
         // non-overlapping hunk. Track the end displacement in UTF-16 for

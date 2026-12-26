@@ -65,6 +65,17 @@ fn apply_node(
     path: &str,
     strict: bool,
 ) -> Result<Option<Value>, Error> {
+    // A moved value can be replaced before its payload is stored in the
+    // inverse. Validate the borrowed old value rather than cloning a payload
+    // that the replacement immediately discards.
+    if let Some([old, new]) = change.as_array().map(Vec::as_slice) {
+        let current =
+            left.ok_or_else(|| Error::new(path, "replacement targets a missing value"))?;
+        if strict && current != old {
+            return Err(Error::new(path, "replacement old value does not match"));
+        }
+        return Ok(Some(new.clone()));
+    }
     apply_node_owned(left.cloned(), change, path, strict, None)
 }
 fn apply_node_owned(
