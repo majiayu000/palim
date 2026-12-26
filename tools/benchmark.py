@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bounded, sequential benchmark with fixed JSON inputs and per-process RSS."""
-import argparse, copy, hashlib, json, os, platform, re, signal, subprocess, time
+import argparse, copy, hashlib, json, os, platform, re, shutil, signal, subprocess, time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'results'
@@ -34,8 +34,22 @@ def inputs():
         a=unit*5000;b=a[:len(a)//3]+'EDIT '+a[len(a)//3:]
         add(f'long-text-{name}',a,b)
     return cases
+def rss_timer():
+    # Minimal POSIX installations can have a shell time keyword but no binary.
+    timer = shutil.which('/usr/bin/time')
+    return [timer, '-l' if platform.system() == 'Darwin' else '-v'] if timer else []
+
+def peak_rss_mib(timer, stderr):
+    if not timer:
+        return None
+    darwin = timer[-1] == '-l'
+    pattern = (r'(\d+)\s+maximum resident set size' if darwin
+               else r'Maximum resident set size \(kbytes\):\s*(\d+)')
+    match = re.search(pattern, stderr)
+    return int(match[1]) / (1024 ** 2 if darwin else 1024) if match else None
+
 def run(cmd):
-    timecmd=['/usr/bin/time','-l'] if platform.system()=='Darwin' else ['/usr/bin/time','-v']
+    timecmd=rss_timer()
     start=time.monotonic()
     p=subprocess.Popen(timecmd+cmd,cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
     try: out,err=p.communicate(timeout=60)
@@ -44,8 +58,7 @@ def run(cmd):
         return {'ok':False,'error':'60 second timeout'}
     if p.returncode: return {'ok':False,'error':err[-4000:],'stdout':out[-2000:]}
     result=json.loads(out.strip().splitlines()[-1])[0]
-    m=re.search(r'(\d+)\s+maximum resident set size',err) if platform.system()=='Darwin' else re.search(r'Maximum resident set size \(kbytes\):\s*(\d+)',err)
-    result['rss_mib']=int(m[1])/(1024**2 if platform.system()=='Darwin' else 1024) if m else None
+    result['rss_mib']=peak_rss_mib(timecmd,err)
     result['process_seconds']=time.monotonic()-start
     return result
 def main():
