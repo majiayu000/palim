@@ -73,6 +73,7 @@ def main():
         crates_snapshot_source='https://crates.io/api/v1/crates?page=1&per_page=100 (snapshot 2026-09-30)',
         crates_snapshot_sha256=hashlib.sha256((ROOT/'tools/crates-snapshot.json').read_bytes()).hexdigest())
     dump(OUT/'benchmark-environment.json',environment)
-    assert all(r.get('ok',True) for r in results),'a measured benchmark failed verification'
+    if not all(r.get('ok',True) for r in results):
+        raise SystemExit('a measured benchmark failed verification')
     print(json.dumps({'measured':sum('ok' in r for r in results),'skipped':sum('skipped' in r for r in results)}))
 if __name__=='__main__':main()
