@@ -75,8 +75,8 @@ fn main()->Result<()> {
 }
 '''
 
-def run(args, cwd=None, timeout=600):
-    r = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=timeout)
+def run(args, cwd=None, timeout=600, *, encoding=None):
+    r = subprocess.run(args, cwd=cwd, text=True, encoding=encoding, capture_output=True, timeout=timeout)
     if r.returncode:
         raise RuntimeError(f"{args}\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
     return r
@@ -87,7 +87,7 @@ def sha(path):
 fixtures = {}
 frozen = baseline / "results/standard-benchmark-pipeline-20260930T214341.446185Z/fixtures"
 for name in ["small-config-edit", "disjoint-2000", "rotate-2000", "ambiguous-ids-2000"]:
-    fixtures[name] = json.loads((frozen / f"{name}.json").read_text())
+    fixtures[name] = json.loads((frozen / f"{name}.json").read_text(encoding="utf-8"))
 for n in [20000, 40000]:
     a = [i % 8 for i in range(n)]
     fixtures[f"periodic-{n}"] = {"left": a, "right": a[1:] + a[:1]}
@@ -127,14 +127,14 @@ with tempfile.TemporaryDirectory(prefix="palim-fix-bench-") as temporary:
     for name, fixture in fixtures.items():
         fixture["name"] = name
         paths[name] = scratch / f"{name}.json"
-        paths[name].write_text(json.dumps(fixture,ensure_ascii=False))
+        paths[name].write_text(json.dumps(fixture,ensure_ascii=False), encoding="utf-8")
     environment["fixture_sha256"] = {name: sha(path) for name, path in paths.items()}
     environment["generated_fixtures"] = {name:fixtures[name] for name in fixtures if name not in ["small-config-edit","disjoint-2000","rotate-2000","ambiguous-ids-2000"]}
     for repeat in range(3):
         for i, (name, mode) in enumerate(modes.items()):
             labels = ["baseline", "fixed"] if (repeat+i)%2 == 0 else ["fixed", "baseline"]
             for label in labels:
-                measured = run([str(binaries[label]), mode, str(paths[name])], timeout=300)
+                measured = run([str(binaries[label]), mode, str(paths[name])], timeout=300, encoding="utf-8")
                 row = json.loads(measured.stdout)
                 row["output_sha256"] = hashlib.sha256(json.dumps(row.pop("output"),sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
                 row.update(version=label, repeat=repeat+1)
@@ -156,6 +156,6 @@ for name, mode in modes.items():
     row["identical_output"] = old == new
     row["speedup"] = row["baseline"]["median_ms"]/row["fixed"]["median_ms"]
     comparison.append(row)
-(out/"environment.json").write_text(json.dumps(environment,ensure_ascii=False,indent=2))
-(out/"summary.json").write_text(json.dumps({"comparison":comparison,"records":records},ensure_ascii=False,indent=2))
+(out/"environment.json").write_text(json.dumps(environment,ensure_ascii=False,indent=2), encoding="utf-8")
+(out/"summary.json").write_text(json.dumps({"comparison":comparison,"records":records},ensure_ascii=False,indent=2), encoding="utf-8")
 print(json.dumps(comparison,ensure_ascii=False,indent=2))

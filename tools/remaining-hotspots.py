@@ -147,8 +147,8 @@ pub fn begin()->isize{0}
 pub fn finish(_:isize)->serde_json::Value{serde_json::Value::Null}
 '''
 
-def run(command, cwd=None, timeout=600):
-    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+def run(command, cwd=None, timeout=600, *, encoding=None):
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding=encoding, timeout=timeout)
     if result.returncode:
         raise RuntimeError(f"{command}\n{result.stdout[-2000:]}\n{result.stderr[-4000:]}")
     return result
@@ -165,7 +165,7 @@ for name, mode in [
     ("disjoint-2000", "optimized"), ("disjoint-2000", "guarded"),
     ("ambiguous-ids-2000", "optimized"), ("ambiguous-ids-2000", "guarded"),
 ]:
-    fixture = json.loads((frozen / f"{name}.json").read_text())
+    fixture = json.loads((frozen / f"{name}.json").read_text(encoding="utf-8"))
     fixture["name"] = name
     cases.append((fixture, mode))
 for count in [100, 400]:
@@ -216,7 +216,7 @@ paths = {}
 for fixture, mode in cases:
     name = fixture["name"]
     path = output/f"fixtures/{name}.json"
-    path.write_text(json.dumps(fixture,ensure_ascii=False))
+    path.write_text(json.dumps(fixture,ensure_ascii=False), encoding="utf-8")
     paths[name] = path
     environment["fixtures"][name] = sha(path)
 records = []
@@ -226,7 +226,7 @@ for repeat in range(3):
         for kind in ["timing","allocation"]:
             for label in labels:
                 started = time.monotonic()
-                row = json.loads(run([str(binaries[(label,kind)]),str(paths[fixture["name"]]),mode],timeout=300).stdout)
+                row = json.loads(run([str(binaries[(label,kind)]),str(paths[fixture["name"]]),mode],timeout=300, encoding="utf-8").stdout)
                 row["wire_sha256"] = hashlib.sha256(row.pop("wire").encode()).hexdigest()
                 row.update(version=label,kind=kind,repeat=repeat,wall_seconds=time.monotonic()-started)
                 if row["samples_ms"]:
