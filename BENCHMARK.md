@@ -128,6 +128,7 @@ and npm; Node 24.14.0 was tested):
 ```sh
 npm ci --prefix tools --ignore-scripts --no-audit --no-fund
 cargo build --release --example fixture_runner --locked
+# Prints a fresh results/interop-.../ directory to stderr; prior reports are preserved.
 node tools/interop.mjs
 # Prints a new results/native-benchmark-.../ directory for this run.
 python3 tools/benchmark.py
