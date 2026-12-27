@@ -17,7 +17,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from benchmark import inputs, peak_rss_mib, rss_timer
+from benchmark import darwin_cpu_brand, inputs, peak_rss_mib, rss_timer
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINES = ("json-patch", "plain", "optimized", "guarded", "optimized-guarded")
@@ -197,8 +197,7 @@ def main():
         "budget": "20k reorder fixtures are correctness-only; any 180s process overrun is skipped, not failed",
     }
     if platform.system() == "Darwin":
-        environment["cpu"] = subprocess.check_output(
-            ["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+        environment["cpu"] = darwin_cpu_brand()
     dump(out / "environment.json", environment)
     results = []
     over_budget = set()
