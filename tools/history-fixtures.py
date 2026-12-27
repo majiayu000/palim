@@ -40,5 +40,6 @@ edited["nodes"]["added"] = {"node_type": "output.text", "title": "Review",
 edited["edges"].append({"from": ["node-1999", "text"], "to": ["added", "text"],
                         "edge_type": "data"})
 for name, a, b in [("id-history-2000", left, right), ("helixflow-schema-2000", graph, edited)]:
-    (out / f"{name}.json").write_text(
-        json.dumps({"name": name, "left": a, "right": b}, separators=(",", ":")) + "\n")
+    # The published fixture checksums include one LF, on every platform.
+    payload = json.dumps({"name": name, "left": a, "right": b}, separators=(",", ":")) + "\n"
+    (out / f"{name}.json").write_bytes(payload.encode("utf-8"))
