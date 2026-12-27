@@ -56,6 +56,21 @@ def synthetic_driver(kind, root):
             row["output"] = {"same": False}
         if kind == "cross-version-difference" and case == "small-config-edit" and version == "fixed":
             row["output"] = {"same": False}
+        if kind in ("exact-numbers", "unstable-numbers"):
+            # Supply raw JSON; constructing these numbers as Python floats
+            # would lose the evidence before it reaches the driver.
+            changed = version == "fixed" and (kind == "exact-numbers" or repeats[key] == 2)
+            tokens = {
+                "small-config-edit": ("1.00000000000000001", "1.00000000000000002"),
+                "rotate-2000": ("1e1000", "2e1000"),
+                "disjoint-2000": ('"123"', "123"),
+                "ambiguous-ids-2000": ('{"z":[-0,1e-999],"a":"文"}',
+                                       '{"a":"文", "z":[-0, 1e-999]}'),
+            }
+            left, right = tokens.get(case, ("0", "0"))
+            del row["output"]
+            payload = json.dumps(row)[:-1] + ',"output":[' + (right if changed else left) + ']}'
+            return subprocess.CompletedProcess(args, 0, payload, "")
         if kind == "c-locale":
             row["output"] = {"text": "文🦀"}
             if key == ("small-config-edit", "fixed") and repeats[key] == 1:
@@ -108,6 +123,20 @@ class ComparisonVerification(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 if optimized:
                     self.assertIn("inconsistent repeated output", result.stderr)
+                self.assertIsNone(summary)
+
+    def test_exact_numbers_are_not_rounded_in_output_comparisons(self):
+        for optimized in (False, True):
+            with self.subTest(optimized=optimized):
+                result, summary = self.execute("exact-numbers", optimized)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                changed = {r["case"] for r in summary["comparison"] if not r["identical_output"]}
+                self.assertEqual(changed, {"small-config-edit", "rotate-2000", "disjoint-2000"})
+                self.assertTrue(all(isinstance(r["median_ms"], (float, int)) for r in summary["records"]))
+
+                failed, summary = self.execute("unstable-numbers", optimized)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("fixed/small-config-edit/optimized: inconsistent repeated output", failed.stderr)
                 self.assertIsNone(summary)
 
     def test_valid_repeats_and_cross_version_differences(self):
