@@ -84,6 +84,32 @@ def run(args, cwd=None, timeout=600, *, encoding=None):
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
+class NumberToken(str):
+    """An unquoted number token validated by the JSON decoder."""
+
+
+def canonical_json(value):
+    # Sort object keys and ignore formatting, but preserve exact number tokens.
+    # json.dumps still handles escaping and all non-numeric scalar types.
+    if isinstance(value, NumberToken):
+        return str(value)
+    if isinstance(value, dict):
+        return "{" + ",".join(canonical_json(key) + ":" + canonical_json(value[key])
+                              for key in sorted(value)) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(map(canonical_json, value)) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def read_measurement(stdout):
+    row = json.loads(stdout, parse_int=NumberToken, parse_float=NumberToken)
+    output = canonical_json(row.pop("output"))
+    # Only the small measurement metadata should become Python ints/floats.
+    row = json.loads(canonical_json(row))
+    row["output_sha256"] = hashlib.sha256(output.encode("utf-8")).hexdigest()
+    return row
+
+
 fixtures = {}
 frozen = baseline / "results/standard-benchmark-pipeline-20260930T214341.446185Z/fixtures"
 for name in ["small-config-edit", "disjoint-2000", "rotate-2000", "ambiguous-ids-2000"]:
@@ -108,6 +134,7 @@ environment = {
     "method": "Loaded inputs; generation and output destruction timed; parsing, serialization and roundtrip checks excluded. Three warmups, >=5ms calibration (cap2048), 8 samples, 3 independent processes/version; version order alternates.",
     "versions": {}, "cases": modes, "builds": {},
     "runner_sha256": sha(Path(__file__)),
+    "output_hash_method": "SHA-256 of compact UTF-8 JSON with sorted object keys and exact number tokens",
 }
 with tempfile.TemporaryDirectory(prefix="palim-fix-bench-") as temporary:
     scratch = Path(temporary)
@@ -135,8 +162,7 @@ with tempfile.TemporaryDirectory(prefix="palim-fix-bench-") as temporary:
             labels = ["baseline", "fixed"] if (repeat+i)%2 == 0 else ["fixed", "baseline"]
             for label in labels:
                 measured = run([str(binaries[label]), mode, str(paths[name])], timeout=300, encoding="utf-8")
-                row = json.loads(measured.stdout)
-                row["output_sha256"] = hashlib.sha256(json.dumps(row.pop("output"),sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+                row = read_measurement(measured.stdout)
                 row.update(version=label, repeat=repeat+1)
                 if not row["roundtrip_verified"]:
                     raise RuntimeError(f"{label}/{name}/{mode} repeat {repeat + 1}: roundtrip verification failed")
