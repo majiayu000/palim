@@ -129,6 +129,7 @@ and npm; Node 24.14.0 was tested):
 npm ci --prefix tools --ignore-scripts --no-audit --no-fund
 cargo build --release --example fixture_runner --locked
 node tools/interop.mjs
+# Prints a new results/native-benchmark-.../ directory for this run.
 python3 tools/benchmark.py
 cargo build --release --example standard_bench --features exact-numbers --locked
 python3 tools/standard-benchmark.py --task pipeline

@@ -47,6 +47,7 @@ class BenchmarkEnvironment(unittest.TestCase):
                   contextlib.redirect_stdout(io.StringIO()) as stdout):
                 benchmark.main()
             self.assertEqual(json.loads(stdout.getvalue().splitlines()[-1]), {"measured": 2, "skipped": 0})
+            out, = out.glob("native-benchmark-*")
             self.assertEqual(len(json.loads((out / "comparison.json").read_text())), 2)
             report = json.loads((out / "benchmark-environment.json").read_text())
             self.assertEqual(report["machine"], "test-arch")

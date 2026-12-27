@@ -56,6 +56,8 @@ print(json.dumps([row] if sys.argv[1] == 'benchmark' else row))
             if driver is standard:
                 self.assertEqual(json.loads((out / "summary.json").read_text())["verified"], 1)
                 self.assertIsNone(json.loads((out / "environment.json").read_text())["rss_method"])
+            else:
+                out, = out.glob("native-benchmark-*")
             row, = [row for row in json.loads((out / "comparison.json").read_text()) if "ok" in row]
             self.assertTrue(row["ok"])
             self.assertIsNone(row["rss_mib"])
