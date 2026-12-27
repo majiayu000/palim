@@ -27,7 +27,7 @@ def inputs():
         b=copy.deepcopy(a[-1:]+a[:-1]);b[n//2]['meta']['score']+=10
         add(f'keyed-rotate-edit-{n}',{'items':a},{'items':b})
     snapshot=ROOT/'tools/crates-snapshot.json'
-    a=json.loads(snapshot.read_text()); b=copy.deepcopy(a);b['crates']=b['crates'][-1:]+b['crates'][:-1]
+    a=json.loads(snapshot.read_text(encoding='utf-8')); b=copy.deepcopy(a);b['crates']=b['crates'][-1:]+b['crates'][:-1]
     b['crates'][50]['description']='benchmark controlled metadata change'
     add('crates-metadata-rotate-edit-100',a,b)
     for name,unit in [('ascii','a line of text with stable context\n'),('unicode','你好 🦀 stable Unicode 文本\n')]:
