@@ -662,6 +662,12 @@ impl Context<'_> {
         target_index: impl Fn(usize) -> usize,
     ) -> Result<Vec<Option<usize>>, Error> {
         let mut right_to_left: Vec<Option<usize>> = vec![None; right_len];
+        // With no candidate edge the search visits nothing and cannot
+        // produce a pair. Preserve all earlier candidate accounting while
+        // avoiding the left/right augmenting-path scratch arrays.
+        if edges.iter().all(Vec::is_empty) {
+            return Ok(right_to_left);
+        }
         let mut left_to_right: Vec<Option<usize>> = vec![None; edges.len()];
         let mut seen_left = vec![usize::MAX; edges.len()];
         let mut seen_right = vec![usize::MAX; right_len];
