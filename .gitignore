@@ -3,6 +3,7 @@
 /results/fixtures/
 /results/native-benchmark-*/fixtures/
 /results/*-deltas.json
+/results/interop-*/
 /results/interop-inputs.json
 /results/js-deltas-rust-check.json
 /results/review/text/input.json

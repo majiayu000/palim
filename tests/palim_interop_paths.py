@@ -34,9 +34,11 @@ class InteropPaths(unittest.TestCase):
             result = subprocess.run(["node", "tools/interop.mjs"], cwd=root,
                                     capture_output=True, text=True, timeout=30)
             self.assertNotEqual(result.returncode, 0)
-            expected = root / "results" / "interop-inputs.json"
             args = root / "native-args"
             self.assertTrue(args.is_file(), result.stderr)
+            run, = (root / "results").glob("interop-*/")
+            expected = run / "interop-inputs.json"
+            self.assertIn(str(run), result.stderr)
             self.assertEqual(args.read_text().splitlines(), ["generate", str(expected)])
             self.assertEqual(json.loads(expected.read_text())[0], case)
 

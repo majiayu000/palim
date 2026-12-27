@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { create } from 'jsondiffpatch/with-text-diffs';
@@ -27,16 +28,20 @@ for (let i=0;i<100;i++) {
   cases.push({name:`text-${i}`,left:a,right:b.join('')});
 }
 fs.mkdirSync(path('results'),{recursive:true});
-fs.writeFileSync(path('results/interop-inputs.json'),JSON.stringify(cases));
+// Preserve the tracked historical reports and never mix two runs' inputs.
+const runDir = fs.mkdtempSync(path('results/interop-'));
+const output = name => join(runDir, name);
+console.error(`Interop output: ${runDir}`);
+fs.writeFileSync(output('interop-inputs.json'),JSON.stringify(cases));
 const runner = path('target/release/examples/fixture_runner');
 function rust(mode,file) {
-  const result = spawnSync(runner,[mode,path(file)],{encoding:'utf8',maxBuffer:50*1024*1024,timeout:60000});
+  const result = spawnSync(runner,[mode,file],{encoding:'utf8',maxBuffer:50*1024*1024,timeout:60000});
   if (result.error) throw result.error;
   if (!result.stdout) throw new Error(result.stderr);
   return {status:result.status, results:JSON.parse(result.stdout)};
 }
-const generated = rust('generate','results/interop-inputs.json');
-fs.writeFileSync(path('results/rust-deltas.json'),JSON.stringify(generated.results));
+const generated = rust('generate',output('interop-inputs.json'));
+fs.writeFileSync(output('rust-deltas.json'),JSON.stringify(generated.results));
 const results = []; const incoming = [];
 for (let i=0;i<cases.length;i++) {
   const c=cases[i], r=generated.results[i]; const result={name:c.name};
@@ -60,16 +65,16 @@ for (let i=0;i<cases.length;i++) {
   } catch(e) { result.js_generation_error=e.message; }
   results.push(result);
 }
-fs.writeFileSync(path('results/js-deltas.json'),JSON.stringify(incoming));
-const applied=rust('apply','results/js-deltas.json');
-fs.writeFileSync(path('results/js-deltas-rust-check.json'),JSON.stringify(applied.results));
+fs.writeFileSync(output('js-deltas.json'),JSON.stringify(incoming));
+const applied=rust('apply',output('js-deltas.json'));
+fs.writeFileSync(output('js-deltas-rust-check.json'),JSON.stringify(applied.results));
 const byName=new Map(applied.results.map(r=>[r.name,r]));
 for (const r of results) {
   const incoming=byName.get(r.name);
   r.js_delta_rust_roundtrip=incoming?.ok??false;
   if (!incoming?.ok) r.js_delta_rust_error=incoming?.error??'no delta';
 }
-fs.writeFileSync(path('results/interop.json'),JSON.stringify(results,null,2));
+fs.writeFileSync(output('interop.json'),JSON.stringify(results,null,2));
 const fields=['rust_delta_js_forward','rust_inverse_js_backward','rust_rfc_js_forward','js_native_forward','js_delta_rust_roundtrip'];
 const inverseCases=results.filter(r=>r.js_native_backward).map(r=>byName.get(r.name));
 const summary={cases:cases.length, counts:Object.fromEntries([...fields,'js_native_backward'].map(f=>[f,results.filter(r=>r[f]===true).length])),
@@ -83,6 +88,6 @@ const summary={cases:cases.length, counts:Object.fromEntries([...fields,'js_nati
   },
   upstream_inverse_failures:results.filter(r=>r.js_native_backward!==true).map(r=>r.name),
   failures:results.filter(r=>fields.some(f=>r[f]!==true))};
-fs.writeFileSync(path('results/interop-summary.json'),JSON.stringify(summary,null,2));
+fs.writeFileSync(output('interop-summary.json'),JSON.stringify(summary,null,2));
 console.log(JSON.stringify({...summary,upstream_inverse_failures:summary.upstream_inverse_failures.length,failures:summary.failures.slice(0,8)},null,2));
 if(summary.failures.length) process.exitCode=1;

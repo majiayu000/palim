@@ -1,0 +1,88 @@
+"""The public Node command must keep each run's interoperability evidence separate."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
+ARTIFACTS = ("interop-inputs.json", "rust-deltas.json", "js-deltas.json",
+             "js-deltas-rust-check.json", "interop.json", "interop-summary.json")
+
+# Isolate the native process boundary; jsondiffpatch, fast-json-patch and the
+# public Node orchestration still run normally. A root replacement is sufficient
+# for this test of output routing, independent of either native diff algorithm.
+RUNNER = """#!/usr/bin/env node
+const fs = require('node:fs');
+const [mode, file] = process.argv.slice(2);
+const cases = JSON.parse(fs.readFileSync(file, 'utf8'));
+const rows = cases.map(({name, left, right}) => {
+  if (mode === 'generate') return {name, ok: true, delta: [left, right],
+    inverse: [right, left], json_patch: [{op: 'replace', path: '', value: right}]};
+  if (name === 'output-check' && process.env.FAIL_OUTPUT_CHECK === '1')
+    return {name, ok: false, error: 'test failure'};
+  return {name, ok: true, upstream_inverse_valid: true, upstream_inverse_ok: true,
+    upstream_inverse_zero_error_fuzzy_ok: true, upstream_inverse_fuzzy_ok: true};
+});
+console.log(JSON.stringify(rows));
+if (rows.some(row => !row.ok)) process.exitCode = 1;
+"""
+
+
+@unittest.skipUnless(os.name == "posix", "native runner stub uses a POSIX shebang")
+class InteropOutputs(unittest.TestCase):
+    def test_success_and_failure_keep_reports_and_intermediate_files_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "tools"
+            tools.mkdir()
+            shutil.copy2(TOOLS / "interop.mjs", tools)
+            (tools / "node_modules").symlink_to(TOOLS / "node_modules", target_is_directory=True)
+            fixtures = root / "tests/fixtures"
+            fixtures.mkdir(parents=True)
+            (fixtures / "correctness.json").write_text(json.dumps([
+                {"name": "output-check", "left": 1, "right": 2},
+            ]))
+            runner = root / "target/release/examples/fixture_runner"
+            runner.parent.mkdir(parents=True)
+            runner.write_text(RUNNER)
+            runner.chmod(0o755)
+            results = root / "results"
+            results.mkdir()
+            for name in ARTIFACTS:
+                (results / name).write_bytes(b"prior evidence\n")
+
+            def launch(fail):
+                return subprocess.run(["node", "tools/interop.mjs"], cwd=root, text=True,
+                                      capture_output=True, timeout=60,
+                                      env={**os.environ, "FAIL_OUTPUT_CHECK": str(int(fail))})
+
+            def hashes(directory):
+                return {name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
+                        for name in ARTIFACTS}
+
+            historical = hashes(results)
+            success = launch(False)
+            self.assertEqual(success.returncode, 0, success.stderr + success.stdout[:800])
+            self.assertEqual(hashes(results), historical)
+            first, = results.glob("interop-*/")
+            self.assertIn(str(first), success.stderr)
+            first_hashes = hashes(first)
+            self.assertFalse(json.loads((first / "interop-summary.json").read_text())["failures"])
+
+            failure = launch(True)
+            self.assertEqual(failure.returncode, 1, failure.stderr)
+            second, = set(results.glob("interop-*/")) - {first}
+            self.assertIn(str(second), failure.stderr)
+            self.assertEqual(hashes(results), historical)
+            self.assertEqual(hashes(first), first_hashes)
+            self.assertTrue(all((second / name).is_file() for name in ARTIFACTS))
+            failures = json.loads((second / "interop-summary.json").read_text())["failures"]
+            self.assertEqual([row["name"] for row in failures], ["output-check"])
+
+
+if __name__ == "__main__":
+    unittest.main()
