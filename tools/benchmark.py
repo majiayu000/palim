@@ -34,6 +34,13 @@ def inputs():
         a=unit*5000;b=a[:len(a)//3]+'EDIT '+a[len(a)//3:]
         add(f'long-text-{name}',a,b)
     return cases
+def darwin_cpu_brand():
+    # CPU branding is optional, including on Darwin hosts without this sysctl.
+    try:
+        return subprocess.check_output(['sysctl','-n','machdep.cpu.brand_string'],text=True).strip() or None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
 def rss_timer():
     # Minimal POSIX installations can have a shell time keyword but no binary.
     timer = shutil.which('/usr/bin/time')
@@ -78,10 +85,7 @@ def main():
     # keep architecture separately rather than labelling it as a model name.
     environment['cpu']=None
     if platform.system()=='Darwin':
-        try:
-            environment['cpu']=subprocess.check_output(['sysctl','-n','machdep.cpu.brand_string'],text=True).strip() or None
-        except (OSError, subprocess.CalledProcessError):
-            pass
+        environment['cpu']=darwin_cpu_brand()
     environment.update(platform=platform.platform(),machine=platform.machine(),date=time.strftime('%Y-%m-%d'),fixture_sha256=manifest,
         crates_snapshot_source='https://crates.io/api/v1/crates?page=1&per_page=100 (snapshot 2026-09-30)',
         crates_snapshot_sha256=hashlib.sha256((ROOT/'tools/crates-snapshot.json').read_bytes()).hexdigest())

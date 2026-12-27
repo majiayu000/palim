@@ -1,6 +1,7 @@
-"""Exercise the historical benchmark driver's final environment report offline."""
+"""Exercise the benchmark drivers' environment reports offline."""
 import contextlib
 import io
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -11,6 +12,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import benchmark
+
+SPEC = importlib.util.spec_from_file_location(
+    "standard_benchmark", Path(benchmark.__file__).with_name("standard-benchmark.py"))
+standard = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(standard)
 
 
 class BenchmarkEnvironment(unittest.TestCase):
@@ -46,6 +52,39 @@ class BenchmarkEnvironment(unittest.TestCase):
             self.assertEqual(report["machine"], "test-arch")
             self.assertIn("synthetic", report["fixture_sha256"])
             return report, commands
+
+    def test_standard_dry_run_preserves_verification_when_cpu_brand_is_unavailable(self):
+        case = {"name": "synthetic", "left": 1, "right": 2, "tasks": ["pipeline"]}
+        for brand, expected in ((FileNotFoundError("sysctl"), None),
+                                (subprocess.CalledProcessError(1, "sysctl"), None),
+                                ("  \n", None), ("Synthetic CPU\n", "Synthetic CPU")):
+            with self.subTest(brand=brand), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "results"
+
+                def version(cmd, *, text):
+                    if cmd == ["rustc", "-Vv"]:
+                        return "test toolchain"
+                    self.assertEqual(cmd, ["sysctl", "-n", "machdep.cpu.brand_string"])
+                    if isinstance(brand, Exception):
+                        raise brand
+                    return brand
+
+                with (patch.object(sys, "argv", [str(SPEC.origin), "--dry-run", "--output",
+                                                 str(out), "--engine", "plain"]),
+                      patch.object(standard, "fixtures", return_value=[case]),
+                      patch.object(standard, "sha256", return_value="0" * 64),
+                      patch.object(standard.platform, "system", return_value="Darwin"),
+                      patch.object(standard.platform, "platform", return_value="test"),
+                      patch.object(standard.subprocess, "check_output", side_effect=version),
+                      patch.object(standard, "run", return_value={
+                          "ok": True, "measured": False, "operations": 1, "patch_bytes": 1}) as run,
+                      contextlib.redirect_stdout(io.StringIO())):
+                    standard.main()
+
+                run.assert_called_once_with("plain", out / "fixtures/synthetic.json", "pipeline", True)
+                environment = json.loads((out / "environment.json").read_text())
+                self.assertEqual(environment["cpu"], expected)
+                self.assertEqual(json.loads((out / "summary.json").read_text())["verified"], 1)
 
     def test_optimized_python_still_exits_after_failed_measurement(self):
         probe = ("from palim_benchmark_environment import BenchmarkEnvironment\n"
