@@ -76,15 +76,26 @@ for (const r of results) {
 }
 fs.writeFileSync(output('interop.json'),JSON.stringify(results,null,2));
 const fields=['rust_delta_js_forward','rust_inverse_js_backward','rust_rfc_js_forward','js_native_forward','js_delta_rust_roundtrip'];
-const inverseCases=results.filter(r=>r.js_native_backward).map(r=>byName.get(r.name));
+const selfVerified=results.filter(r=>r.js_native_backward===true);
+const inverseCases=[], notChecked=[];
+for (const {name} of selfVerified) {
+  const row=byName.get(name);
+  if (typeof row?.upstream_inverse_valid === 'boolean') {
+    inverseCases.push(row);
+  } else {
+    // A forward/apply failure can return before the runner inspects the inverse.
+    notChecked.push({name,error:row?.error??(row?'no inverse validation result':'no Rust apply result')});
+  }
+}
 const summary={cases:cases.length, counts:Object.fromEntries([...fields,'js_native_backward'].map(f=>[f,results.filter(r=>r[f]===true).length])),
   upstream_inverse_compatibility: {
-    js_self_successes: inverseCases.length,
-    malformed: inverseCases.filter(r=>!r.upstream_inverse_valid).map(r=>({name:r.name,error:r.upstream_inverse_error})),
+    js_self_successes: selfVerified.length,
+    not_checked: notChecked,
+    malformed: inverseCases.filter(r=>r.upstream_inverse_valid===false).map(r=>({name:r.name,error:r.upstream_inverse_error})),
     strict_successes: inverseCases.filter(r=>r.upstream_inverse_ok).length,
     zero_error_fuzzy_successes: inverseCases.filter(r=>r.upstream_inverse_zero_error_fuzzy_ok).length,
     default_fuzzy_successes: inverseCases.filter(r=>r.upstream_inverse_fuzzy_ok).length,
-    valid_fuzzy_failures: inverseCases.filter(r=>r.upstream_inverse_valid&&!r.upstream_inverse_fuzzy_ok).map(r=>({name:r.name,error:r.upstream_inverse_fuzzy_error??'output differs from baseline'})),
+    valid_fuzzy_failures: inverseCases.filter(r=>r.upstream_inverse_valid===true&&r.upstream_inverse_fuzzy_ok===false).map(r=>({name:r.name,error:r.upstream_inverse_fuzzy_error??'output differs from baseline'})),
   },
   upstream_inverse_failures:results.filter(r=>r.js_native_backward!==true).map(r=>r.name),
   failures:results.filter(r=>fields.some(f=>r[f]!==true))};
