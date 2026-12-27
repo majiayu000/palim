@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bounded, sequential benchmark with fixed JSON inputs and per-process RSS."""
-import argparse, copy, hashlib, json, os, platform, re, shutil, signal, subprocess, time
+import argparse, copy, hashlib, json, os, platform, re, shutil, signal, subprocess, tempfile, time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'results'
@@ -70,8 +70,13 @@ def run(cmd):
     return result
 def main():
     cases=inputs(); results=[]; manifest={}
+    # The top-level comparison and environment are published historical data.
+    OUT.mkdir(parents=True, exist_ok=True)
+    stamp=time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())
+    out=Path(tempfile.mkdtemp(prefix=f'native-benchmark-{stamp}-',dir=OUT))
+    print(f'Benchmark output: {out}',flush=True)
     for c in cases:
-        file=OUT/'fixtures'/(c['name']+'.json');dump(file,c)
+        file=out/'fixtures'/(c['name']+'.json');dump(file,c)
         manifest[c['name']]=hashlib.sha256(file.read_bytes()).hexdigest()
         commands=[('palim',[str(ROOT/'target/release/examples/fixture_runner'),'benchmark',str(file)])]
         if c['skip_js']: results.append({'name':c['name'],'engine':'jsondiffpatch-js-0.7.6','skipped':'20k LCS matrix exceeds this experiment allocation budget; not a measured failure'})
@@ -79,7 +84,7 @@ def main():
         for engine,cmd in commands:
             r=run(cmd);r.setdefault('name',c['name']);r.setdefault('engine',engine);results.append(r)
             print(c['name'],engine,'ok' if r['ok'] else r.get('error'),flush=True)
-        dump(OUT/'comparison.json',results)
+        dump(out/'comparison.json',results)
     environment={key:subprocess.check_output(cmd,text=True).strip() for key,cmd in [('rustc',['rustc','-Vv']),('node',['node','-v'])]}
     # The macOS brand sysctl does not exist on Linux. CPU branding is optional;
     # keep architecture separately rather than labelling it as a model name.
@@ -89,7 +94,7 @@ def main():
     environment.update(platform=platform.platform(),machine=platform.machine(),date=time.strftime('%Y-%m-%d'),fixture_sha256=manifest,
         crates_snapshot_source='https://crates.io/api/v1/crates?page=1&per_page=100 (snapshot 2026-09-30)',
         crates_snapshot_sha256=hashlib.sha256((ROOT/'tools/crates-snapshot.json').read_bytes()).hexdigest())
-    dump(OUT/'benchmark-environment.json',environment)
+    dump(out/'benchmark-environment.json',environment)
     if not all(r.get('ok',True) for r in results):
         raise SystemExit('a measured benchmark failed verification')
     print(json.dumps({'measured':sum('ok' in r for r in results),'skipped':sum('skipped' in r for r in results)}))
