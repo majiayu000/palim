@@ -44,6 +44,41 @@ fn apply_borrowed(
             return apply_text_node(current, patch, "", fuzzy);
         }
     }
+    if let (Value::Object(source), Value::Object(edits)) = (left, change) {
+        if !delta::is_array(edits)
+            && edits
+                .values()
+                .any(|edit| match edit.as_array().map(Vec::as_slice) {
+                    Some([_, _]) => true,
+                    Some([_, zero, marker]) => zero == &json!(0) && marker == &json!(0),
+                    _ => false,
+                })
+        {
+            // Keep every original key slot until its edit is processed, just
+            // as owned application does. Borrow changed values so a discarded
+            // member's old payload never needs an owned copy.
+            let mut result: Map<String, Value> = source
+                .iter()
+                .map(|(key, value)| {
+                    let value = if edits.contains_key(key) {
+                        Value::Null
+                    } else {
+                        value.clone()
+                    };
+                    (key.clone(), value)
+                })
+                .collect();
+            for (key, edit) in edits {
+                let stored_key = result.remove_entry(key).map(|(key, _)| key);
+                if let Some(value) =
+                    apply_node(source.get(key), edit, &pointer("", key), strict, fuzzy)?
+                {
+                    result.insert(stored_key.unwrap_or_else(|| key.clone()), value);
+                }
+            }
+            return Ok(Value::Object(result));
+        }
+    }
     apply_checked(left.clone(), change, strict, fuzzy)
 }
 fn apply_checked(
@@ -64,6 +99,7 @@ fn apply_node(
     change: &Value,
     path: &str,
     strict: bool,
+    fuzzy: Option<&crate::TextPatchOptions>,
 ) -> Result<Option<Value>, Error> {
     // A moved value can be replaced before its payload is stored in the
     // inverse. Validate the borrowed old value rather than cloning a payload
@@ -76,7 +112,17 @@ fn apply_node(
         }
         return Ok(Some(new.clone()));
     }
-    apply_node_owned(left.cloned(), change, path, strict, None)
+    if let Some([old, zero, marker]) = change.as_array().map(Vec::as_slice) {
+        if zero == &json!(0) && marker == &json!(0) {
+            let current =
+                left.ok_or_else(|| Error::new(path, "deletion targets a missing value"))?;
+            if strict && current != old {
+                return Err(Error::new(path, "deletion old value does not match"));
+            }
+            return Ok(None);
+        }
+    }
+    apply_node_owned(left.cloned(), change, path, strict, fuzzy)
 }
 fn apply_node_owned(
     left: Option<Value>,
@@ -312,7 +358,7 @@ pub(crate) fn invert(change: &Value, path: &str) -> Result<Value, Error> {
                     let new = delta::target(&child[1], path)?;
                     let moved_value = if child[0] != json!("") {
                         if let Some(edit) = parts.changes.get(&new) {
-                            apply_node(Some(&child[0]), edit, &pointer(path, new), true)?
+                            apply_node(Some(&child[0]), edit, &pointer(path, new), true, None)?
                                 .ok_or_else(|| Error::new(path, "moved value cannot be deleted"))?
                         } else {
                             child[0].clone()
