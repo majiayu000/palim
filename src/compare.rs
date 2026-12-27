@@ -165,17 +165,26 @@ impl Context<'_> {
         self.spend(path, 1)
     }
     fn visit_child(&mut self, parent: &str, segment: impl std::fmt::Display) -> Result<(), Error> {
+        self.spend_child(parent, segment, 1)
+    }
+    // Matching indices are only needed for a diagnostic if this charge fails.
+    fn spend_child(
+        &mut self,
+        parent: &str,
+        segment: impl std::fmt::Display,
+        work: usize,
+    ) -> Result<(), Error> {
         let limit = self.options.max_comparisons.unwrap_or(usize::MAX);
         if let Some(next) = self
             .report
             .visited
-            .checked_add(1)
+            .checked_add(work)
             .filter(|next| *next <= limit)
         {
             self.report.visited = next;
             return Ok(());
         }
-        self.visit(&pointer(parent, segment))
+        self.spend(&pointer(parent, segment), work)
     }
     fn spend(&mut self, path: &str, work: usize) -> Result<(), Error> {
         if self
@@ -486,19 +495,17 @@ impl Context<'_> {
         {
             let mut keys = HashMap::<ScalarKey<'_>, VecDeque<usize>>::new();
             for (i, value) in a.iter().enumerate() {
-                let item_path = pointer(path, i);
-                self.visit(&item_path)?;
+                self.visit_child(path, i)?;
                 if let Value::Number(number) = value {
-                    self.spend(&item_path, crate::numbers::number_text(number).len())?;
+                    self.spend_child(path, i, crate::numbers::number_text(number).len())?;
                 }
                 keys.entry(scalar_key(value)).or_default().push_back(i);
             }
             let mut result = Vec::with_capacity(b.len());
             for (j, value) in b.iter().enumerate() {
-                let item_path = pointer(path, j);
-                self.visit(&item_path)?;
+                self.visit_child(path, j)?;
                 if let Value::Number(number) = value {
-                    self.spend(&item_path, crate::numbers::number_text(number).len())?;
+                    self.spend_child(path, j, crate::numbers::number_text(number).len())?;
                 }
                 result.push(
                     keys.get_mut(&scalar_key(value))
@@ -512,7 +519,7 @@ impl Context<'_> {
             let mut keys = HashMap::<String, VecDeque<usize>>::new();
             let mut unkeyed_left = Vec::new();
             for (i, value) in a.iter().enumerate() {
-                self.visit(&pointer(path, i))?;
+                self.visit_child(path, i)?;
                 if let Some(key) = (value.is_object() || value.is_array())
                     .then(|| hash(value, i))
                     .flatten()
@@ -525,7 +532,7 @@ impl Context<'_> {
             let mut pairs = vec![None; b.len()];
             let mut unkeyed_right = Vec::new();
             for (j, value) in b.iter().enumerate() {
-                self.visit(&pointer(path, j))?;
+                self.visit_child(path, j)?;
                 if let Some(key) = (value.is_object() || value.is_array())
                     .then(|| hash(value, j))
                     .flatten()
