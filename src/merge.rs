@@ -98,9 +98,16 @@ pub fn compose_merge_patches(first: &Value, second: &Value) -> Result<Value, Err
 
 fn apply(target: &mut Value, patch: &Value) {
     let Value::Object(changes) = patch else {
-        // Replacing a string with identical bytes has no observable effect.
-        if matches!(patch, Value::String(next) if target.as_str() == Some(next.as_str())) {
-            return;
+        // Equal-byte-length string replacements fit the existing allocation.
+        // Keep the old behavior for shorter replacements so large discarded
+        // buffers are not retained, and for longer replacements.
+        if let (Value::String(current), Value::String(next)) = (&mut *target, patch) {
+            if current.len() == next.len() {
+                if current != next {
+                    current.clone_from(next);
+                }
+                return;
+            }
         }
         *target = patch.clone();
         return;
