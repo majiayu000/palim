@@ -71,6 +71,52 @@ fn equal_leaf_children_do_not_allocate_unused_paths() {
     assert!(cost.0 < 32, "unused path allocation count: {}", cost.0);
 }
 #[test]
+fn identical_number_children_do_not_allocate_unused_paths() {
+    let mut entries = serde_json::Map::new();
+    for i in 0..1024 {
+        let key = format!("{i:04}{}", "/~".repeat(64));
+        entries.insert(
+            key,
+            match i % 4 {
+                0 => json!(i),
+                1 => json!(-1.125),
+                2 => json!(0.0),
+                _ => json!(u64::MAX),
+            },
+        );
+    }
+    entries.insert(
+        "array/~".into(),
+        Value::Array((0..1024).map(|i| json!(i)).collect()),
+    );
+    let input = Value::Object(entries);
+    for options in [
+        CompareOptions::default(),
+        CompareOptions {
+            absolute_tolerance: 0.001,
+            relative_tolerance: 0.01,
+            ..Default::default()
+        },
+    ] {
+        COST.set(Some((0, 0)));
+        let result = compare(&input, &input, &options).unwrap();
+        let cost = COST.replace(None).unwrap();
+        eprintln!(
+            "numeric visits={} allocations={} requested_bytes={}",
+            result.visited, cost.0, cost.1
+        );
+        assert_eq!(result.visited, 2050);
+        assert_eq!(result.similarity, 1.0);
+        assert!(result.differences.is_empty() && result.moves.is_empty());
+        assert!(
+            cost.0 < 32,
+            "unused numeric path allocation count: {}",
+            cost.0
+        );
+    }
+}
+
+#[test]
 fn lazy_paths_preserve_budget_errors_callbacks_and_reports() {
     let values = [
         Value::Null,

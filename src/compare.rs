@@ -249,12 +249,13 @@ impl Context<'_> {
         right: Option<&Value>,
         record: bool,
     ) -> Result<bool, Error> {
-        // An equal nonnumeric leaf has no output path. Only construct it
-        // for an exhausted budget, or if a callback needs the actual path.
-        // Numeric comparisons retain their decimal accounting work.
+        // An identical stored leaf has no output path. Number equality
+        // already short-circuits within_tolerance without decimal work;
+        // unequal numbers still take the full numeric accounting path.
+        let nonnumeric = matches!(left, Some(Value::Null | Value::Bool(_) | Value::String(_)));
         if self.options.node_filter.is_none()
             && self.options.custom_equal.is_none()
-            && matches!(left, Some(Value::Null | Value::Bool(_) | Value::String(_)))
+            && (nonnumeric || matches!(left, Some(Value::Number(_))))
         {
             if left == right {
                 self.visit_child(parent, segment)?;
@@ -264,11 +265,13 @@ impl Context<'_> {
                 }
                 return Ok(true);
             }
-            // A nonnumeric leaf cannot require descendant comparison.
-            // Avoid comparing a changed string twice on the fallback path.
-            let path = pointer(parent, segment);
-            self.visit(&path)?;
-            return self.leaf(&path, left, right, false, record);
+            if nonnumeric {
+                // A nonnumeric leaf cannot require descendant comparison.
+                // Avoid comparing a changed string twice on the fallback path.
+                let path = pointer(parent, segment);
+                self.visit(&path)?;
+                return self.leaf(&path, left, right, false, record);
+            }
         }
         self.node(&pointer(parent, segment), left, right, record)
     }
