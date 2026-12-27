@@ -24,9 +24,16 @@ const rows = cases.map(({name, left, right}) => {
     inverse: [right, left], json_patch: [{op: 'replace', path: '', value: right}]};
   if (name === 'output-check' && process.env.FAIL_OUTPUT_CHECK === '1')
     return {name, ok: false, error: 'test failure'};
+  if (name === 'malformed-control') return {name, ok: true, upstream_inverse_valid: false,
+    upstream_inverse_error: 'invalid inverse format'};
+  if (name === 'fuzzy-control') return {name, ok: true, upstream_inverse_valid: true,
+    upstream_inverse_ok: false, upstream_inverse_zero_error_fuzzy_ok: false,
+    upstream_inverse_fuzzy_ok: false};
   return {name, ok: true, upstream_inverse_valid: true, upstream_inverse_ok: true,
     upstream_inverse_zero_error_fuzzy_ok: true, upstream_inverse_fuzzy_ok: true};
 });
+if (mode === 'apply' && process.env.FAIL_OUTPUT_CHECK === '2')
+  rows.splice(rows.findIndex(row => row.name === 'output-check'), 1);
 console.log(JSON.stringify(rows));
 if (rows.some(row => !row.ok)) process.exitCode = 1;
 """
@@ -44,7 +51,8 @@ class InteropOutputs(unittest.TestCase):
             fixtures = root / "tests/fixtures"
             fixtures.mkdir(parents=True)
             (fixtures / "correctness.json").write_text(json.dumps([
-                {"name": "output-check", "left": 1, "right": 2},
+                {"name": name, "left": 1, "right": 2}
+                for name in ("output-check", "malformed-control", "fuzzy-control")
             ]))
             runner = root / "target/release/examples/fixture_runner"
             runner.parent.mkdir(parents=True)
@@ -73,15 +81,25 @@ class InteropOutputs(unittest.TestCase):
             first_hashes = hashes(first)
             self.assertFalse(json.loads((first / "interop-summary.json").read_text())["failures"])
 
-            failure = launch(True)
-            self.assertEqual(failure.returncode, 1, failure.stderr)
-            second, = set(results.glob("interop-*/")) - {first}
-            self.assertIn(str(second), failure.stderr)
-            self.assertEqual(hashes(results), historical)
-            self.assertEqual(hashes(first), first_hashes)
-            self.assertTrue(all((second / name).is_file() for name in ARTIFACTS))
-            failures = json.loads((second / "interop-summary.json").read_text())["failures"]
-            self.assertEqual([row["name"] for row in failures], ["output-check"])
+            seen = {first}
+            for mode, reason in ((1, "test failure"), (2, "no Rust apply result")):
+                with self.subTest(mode=mode):
+                    failure = launch(mode)
+                    self.assertEqual(failure.returncode, 1, failure.stderr)
+                    second, = set(results.glob("interop-*/")) - seen
+                    seen.add(second)
+                    self.assertIn(str(second), failure.stderr)
+                    self.assertEqual(hashes(results), historical)
+                    self.assertEqual(hashes(first), first_hashes)
+                    self.assertTrue(all((second / name).is_file() for name in ARTIFACTS))
+                    report = json.loads((second / "interop-summary.json").read_text())
+                    self.assertEqual([r["name"] for r in report["failures"]], ["output-check"])
+                    inverse = report["upstream_inverse_compatibility"]
+                    self.assertEqual(inverse["malformed"], [
+                        {"name": "malformed-control", "error": "invalid inverse format"}])
+                    self.assertEqual(inverse["not_checked"], [{"name": "output-check", "error": reason}])
+                    self.assertEqual([r["name"] for r in inverse["valid_fuzzy_failures"]], ["fuzzy-control"])
+                    self.assertEqual(inverse["default_fuzzy_successes"], inverse["js_self_successes"] - 3)
 
 
 if __name__ == "__main__":
