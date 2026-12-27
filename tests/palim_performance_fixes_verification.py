@@ -1,5 +1,6 @@
 """The comparison driver must reject synthetic bad results even under -O."""
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -23,8 +24,10 @@ def synthetic_driver(kind, root):
     frozen = baseline / FROZEN
     frozen.mkdir(parents=True)
     for name in ("small-config-edit", "disjoint-2000", "rotate-2000", "ambiguous-ids-2000"):
-        (frozen / f"{name}.json").write_text(json.dumps({"left": 1, "right": 2}))
+        (frozen / f"{name}.json").write_bytes(
+            json.dumps({"left": "旧", "right": "新"}, ensure_ascii=False).encode("utf-8"))
 
+    real_run = subprocess.run
     repeats = {}
 
     def run(args, cwd=None, **kwargs):
@@ -41,7 +44,7 @@ def synthetic_driver(kind, root):
 
         binary = Path(command)
         mode, fixture = args[1:]
-        case = json.loads(Path(fixture).read_text())["name"]
+        case = json.loads(Path(fixture).read_bytes())["name"]
         version = binary.parents[2].name
         key = (case, version)
         repeats[key] = repeats.get(key, 0) + 1
@@ -53,6 +56,13 @@ def synthetic_driver(kind, root):
             row["output"] = {"same": False}
         if kind == "cross-version-difference" and case == "small-config-edit" and version == "fixed":
             row["output"] = {"same": False}
+        if kind == "c-locale":
+            row["output"] = {"text": "文🦀"}
+            if key == ("small-config-edit", "fixed") and repeats[key] == 1:
+                # A real UTF-8 stdout pipe, decoded by the driver's run options.
+                payload = json.dumps(row, ensure_ascii=False).encode("utf-8")
+                return real_run([sys.executable, "-c", f"import sys;sys.stdout.buffer.write({payload!r})"],
+                                cwd=cwd, **kwargs)
         return subprocess.CompletedProcess(args, 0, json.dumps(row), "")
 
     with patch("platform.platform", return_value="synthetic"), patch.object(subprocess, "run", side_effect=run), patch.object(
@@ -62,17 +72,25 @@ def synthetic_driver(kind, root):
 
 
 class ComparisonVerification(unittest.TestCase):
-    def execute(self, kind, optimized):
+    def execute(self, kind, optimized, env=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             result = subprocess.run(
                 [sys.executable, *(["-O"] if optimized else []), __file__,
-                 "--synthetic-driver", kind, str(root)], text=True, capture_output=True
+                 "--synthetic-driver", kind, str(root)], text=True, capture_output=True, env=env
             )
             report = root / "results" / "summary.json"
             if report.exists():
                 return result, json.loads(report.read_text())
             return result, None
+
+    @unittest.skipUnless(os.name == "posix", "requires the POSIX C locale")
+    def test_unicode_fixtures_and_probe_output_in_c_locale(self):
+        env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
+        result, summary = self.execute("c-locale", False, env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(summary["comparison"])
+        self.assertTrue(all(r["identical_output"] for r in summary["comparison"]))
 
     def test_bad_roundtrip_is_fatal(self):
         for optimized in (False, True):

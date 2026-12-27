@@ -1,6 +1,7 @@
 """Run the hotspot comparison driver against synthetic probe outputs."""
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -13,7 +14,7 @@ import zipfile
 DRIVER = Path(__file__).resolve().parents[1] / "tools" / "remaining-hotspots.py"
 
 
-def synthetic_run(root, divergent):
+def synthetic_run(root, divergent, c_locale=False):
     baseline, candidate, output = (root / s for s in ("baseline", "candidate", "output"))
     for source in (baseline, candidate):
         for folder in ("src", "benches", "examples"):
@@ -24,7 +25,7 @@ def synthetic_run(root, divergent):
     frozen = results / "standard-benchmark-pipeline-20260930T214341.446185Z" / "fixtures"
     frozen.mkdir(parents=True)
     for name in ("small-config-edit", "rotate-2000", "disjoint-2000", "ambiguous-ids-2000"):
-        (frozen / f"{name}.json").write_text('{"left":1,"right":2}')
+        (frozen / f"{name}.json").write_bytes('{"left":"旧","right":"新"}'.encode("utf-8"))
     archive = results / "core-leadership-20261003"
     archive.mkdir()
     inner = io.BytesIO()
@@ -34,7 +35,11 @@ def synthetic_run(root, divergent):
     with zipfile.ZipFile(archive / "evidence.zip", "w") as bundle:
         bundle.writestr("baseline-competitors.zip", inner.getvalue())
 
+    real_run = subprocess.run
+    checked_pipe = False
+
     def simulate(args, cwd=None, **kwargs):
+        nonlocal checked_pipe
         command = Path(args[0])
         if command.name == "cargo":
             bindir = Path(cwd) / "target" / "release"
@@ -47,9 +52,16 @@ def synthetic_run(root, divergent):
             differs = (divergent and command.parents[2].name == "candidate"
                        and command.name == "allocation" and (name, mode) == ("small-config-edit", "native"))
             wire = "[1, 2]" if differs else "[1,2]"
-            result = json.dumps(dict(case=name, mode=mode, wire=wire, wire_bytes=len(wire),
+            if c_locale:
+                wire = '["文🦀"]'
+            result = json.dumps(dict(case=name, mode=mode, wire=wire, wire_bytes=len(wire.encode("utf-8")),
                                      operations=None, allocation=None, roundtrip_verified=True,
-                                     samples_ms=[1] if command.name == "timing" else []))
+                                     samples_ms=[1] if command.name == "timing" else []), ensure_ascii=False)
+            if c_locale and not checked_pipe:
+                checked_pipe = True
+                payload = result.encode("utf-8")
+                return real_run([sys.executable, "-c", f"import sys;sys.stdout.buffer.write({payload!r})"],
+                                cwd=cwd, **kwargs)
         return subprocess.CompletedProcess(args, 0, result, "")
 
     with patch.object(subprocess, "run", side_effect=simulate), patch.object(
@@ -59,6 +71,20 @@ def synthetic_run(root, divergent):
 
 
 class HotspotWireVerification(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "requires the POSIX C locale")
+    def test_unicode_fixtures_and_probe_output_in_c_locale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
+            result = subprocess.run([sys.executable, __file__, "--synthetic", tmp, "0", "--c-locale"],
+                                    env=env, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = Path(tmp) / "output"
+            fixture = json.loads((output / "fixtures/small-config-edit.json").read_bytes())
+            self.assertEqual((fixture["left"], fixture["right"]), ("旧", "新"))
+            rows = json.loads((output / "summary.json").read_bytes())
+            self.assertTrue(rows)
+            self.assertTrue(all(r["identical_output"] for r in rows))
+
     def test_wire_equality_gate_in_normal_and_optimized_python(self):
         for flags in ([], ["-O"]):
             for divergent in (False, True):
@@ -82,6 +108,6 @@ class HotspotWireVerification(unittest.TestCase):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--synthetic"]:
-        synthetic_run(Path(sys.argv[2]), bool(int(sys.argv[3])))
+        synthetic_run(Path(sys.argv[2]), bool(int(sys.argv[3])), "--c-locale" in sys.argv[4:])
     else:
         unittest.main()
