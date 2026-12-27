@@ -238,7 +238,8 @@ summary = []
 for fixture, mode in cases:
     row = dict(case=fixture["name"],mode=mode)
     selected = [r for r in records if r["case"]==fixture["name"] and r["mode"]==mode]
-    assert len({r["wire_sha256"] for r in selected})==1, (fixture["name"],mode,"output changed")
+    if len({r["wire_sha256"] for r in selected}) != 1:
+        raise RuntimeError(f"{fixture['name']}/{mode}: output changed")
     row["identical_output"] = True
     for label in ["baseline","candidate"]:
         timing = [r for r in selected if r["version"]==label and r["kind"]=="timing"]
