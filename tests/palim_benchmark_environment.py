@@ -87,6 +87,45 @@ class BenchmarkEnvironment(unittest.TestCase):
                 self.assertEqual(environment["cpu"], expected)
                 self.assertEqual(json.loads((out / "summary.json").read_text())["verified"], 1)
 
+    def test_standard_hashes_the_same_platform_artifact_it_launches(self):
+        case = {"name": "tiny", "left": 1, "right": 2, "tasks": ["pipeline"]}
+        row = json.dumps(dict(name="tiny", ok=True, measured=False, operations=1, patch_bytes=2))
+        root = Path("virtual-cargo-project").resolve()
+        bindir = root / "target" / "release" / "examples"
+        for system, suffix in (("Windows", ".exe"), ("Linux", ""), ("Darwin", "")):
+            with self.subTest(system=system):
+                executable = bindir / ("standard_bench" + suffix)
+                reports = {}
+
+                def read_bytes(path):
+                    if path.parent == bindir:
+                        if path != executable:
+                            raise FileNotFoundError(path)
+                        return b"compiled artifact"
+                    return b"fixture or source"
+
+                argv = ["standard-benchmark.py", "--dry-run", "--engine", "plain",
+                        "--output", str(root / "results")]
+                with (patch.object(sys, "argv", argv), patch.object(standard, "ROOT", root),
+                      patch.object(standard, "fixtures", return_value=[case]),
+                      patch.object(standard, "dump", side_effect=lambda p, v: reports.update({p.name: v})),
+                      patch.object(Path, "mkdir"), patch.object(Path, "rglob", return_value=[]),
+                      patch.object(Path, "read_bytes", read_bytes),
+                      patch.object(standard.platform, "system", return_value=system),
+                      patch.object(standard.platform, "platform", return_value=system),
+                      patch.object(standard, "rss_timer", return_value=[]),
+                      patch.object(standard.subprocess, "check_output", return_value="test toolchain"),
+                      patch.object(standard.subprocess, "Popen") as spawn,
+                      contextlib.redirect_stdout(io.StringIO())):
+                    spawn.return_value.returncode = 0
+                    spawn.return_value.communicate.return_value = (row, "")
+                    standard.main()
+
+                self.assertEqual(spawn.call_args.args[0][0], str(executable))
+                self.assertEqual(reports["environment.json"]["binary_sha256"],
+                                 standard.hashlib.sha256(b"compiled artifact").hexdigest())
+                self.assertEqual(reports["summary.json"]["verified"], 1)
+
     def test_optimized_python_still_exits_after_failed_measurement(self):
         probe = ("from palim_benchmark_environment import BenchmarkEnvironment\n"
                  "BenchmarkEnvironment().complete_run('Linux', runner_ok=False)")

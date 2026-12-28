@@ -101,8 +101,13 @@ def fixtures():
     return cases
 
 
+def runner_path():
+    name = "standard_bench.exe" if platform.system() == "Windows" else "standard_bench"
+    return ROOT / "target/release/examples" / name
+
+
 def run(engine, fixture, task, dry_run):
-    cmd = [str(ROOT / "target/release/examples/standard_bench"), engine, str(fixture), "--task", task]
+    cmd = [str(runner_path()), engine, str(fixture), "--task", task]
     if dry_run:
         cmd.append("--dry-run")
     timer = rss_timer()
@@ -176,7 +181,7 @@ def main():
                           for file in sorted((ROOT / "src").rglob("*.rs")) if file.is_file()},
         "runner_sha256": sha256(ROOT / "examples/standard_bench.rs"),
         "script_sha256": sha256(Path(__file__).resolve()),
-        "binary_sha256": sha256(ROOT / "target/release/examples/standard_bench"),
+        "binary_sha256": sha256(runner_path()),
         "method": {
             "pipeline": "identical bytes; parse both -> typed diff -> serialize standard Patch",
             "export": "precomputed Delta -> RFC export -> serialize Patch; no parse or diff",
