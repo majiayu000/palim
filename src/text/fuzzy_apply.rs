@@ -235,8 +235,12 @@ pub(crate) fn apply_fuzzy(
     let mut patches = parse(text, path)?.into_iter().peekable();
     let mut result: Vec<char> = source.chars().collect();
     let mut offset = 0i128;
+    // Rebuild UTF-16 offsets after each edit, retaining the workspace across
+    // hunks rather than allocating a source-sized buffer for each one.
+    let mut coords = Vec::new();
     while let Some(mut patch) = patches.next() {
-        let mut coords = Vec::with_capacity(result.len() + 1);
+        coords.clear();
+        coords.reserve_exact(result.len() + 1);
         coords.push(0usize);
         for c in &result {
             coords.push(coords.last().copied().unwrap_or(0) + c.len_utf16());
