@@ -434,19 +434,25 @@ impl Context<'_> {
         let mut used_left = vec![false; a.len()];
         let mut equal = true;
         for (j, old) in pairs.into_iter().enumerate() {
-            let target_path = pointer(path, j);
             if let Some(i) = old {
                 used_left[i] = true;
-                let source_path = (i != j && (record || !unordered)).then(|| pointer(path, i));
-                equal &= self.node_moving(
-                    &target_path,
-                    Some(&a[i]),
-                    Some(&b[j]),
-                    record,
-                    source_path.as_deref().map(|from| (from, !unordered)),
-                )?;
+                // A same-index match has no source coordinate remapping.
+                // Reuse the ordinary child traversal to defer unused leaf paths.
+                if i == j {
+                    equal &= self.node_child(path, j, Some(&a[i]), Some(&b[j]), record)?;
+                } else {
+                    let target_path = pointer(path, j);
+                    let source_path = (record || !unordered).then(|| pointer(path, i));
+                    equal &= self.node_moving(
+                        &target_path,
+                        Some(&a[i]),
+                        Some(&b[j]),
+                        record,
+                        source_path.as_deref().map(|from| (from, !unordered)),
+                    )?;
+                }
             } else {
-                equal &= self.node(&target_path, None, Some(&b[j]), record)?;
+                equal &= self.node(&pointer(path, j), None, Some(&b[j]), record)?;
             }
             if !record && !equal {
                 return Ok(false);
