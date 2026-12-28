@@ -275,6 +275,12 @@ impl Context<'_> {
                 return Ok(true);
             }
             if nonnumeric {
+                // A speculative mismatch records nothing. Only a failed
+                // budget check needs the diagnostic child pointer.
+                if !record {
+                    self.visit_child(parent, segment)?;
+                    return Ok(false);
+                }
                 // A nonnumeric leaf cannot require descendant comparison.
                 // Avoid comparing a changed string twice on the fallback path.
                 let path = pointer(parent, segment);
@@ -557,7 +563,7 @@ impl Context<'_> {
             let mut edges = vec![Vec::new(); unkeyed_left.len()];
             for (ii, &i) in unkeyed_left.iter().enumerate() {
                 for (jj, &j) in unkeyed_right.iter().enumerate() {
-                    if self.node(&pointer(path, j), Some(&a[i]), Some(&b[j]), false)? {
+                    if self.node_child(path, j, Some(&a[i]), Some(&b[j]), false)? {
                         edges[ii].push(jj);
                     }
                 }
@@ -586,7 +592,7 @@ impl Context<'_> {
                 let hash = self.fingerprint(&pointer(path, i), value)?;
                 if let Some(candidates) = targets.get(&hash) {
                     for &j in candidates {
-                        if self.node(&pointer(path, j), Some(value), Some(&b[j]), false)? {
+                        if self.node_child(path, j, Some(value), Some(&b[j]), false)? {
                             edges[i].push(j);
                         }
                     }
@@ -597,7 +603,7 @@ impl Context<'_> {
         let mut edges = vec![Vec::new(); a.len()];
         for (i, left) in a.iter().enumerate() {
             for (j, right) in b.iter().enumerate() {
-                if self.node(&pointer(path, j), Some(left), Some(right), false)? {
+                if self.node_child(path, j, Some(left), Some(right), false)? {
                     edges[i].push(j);
                 }
             }
