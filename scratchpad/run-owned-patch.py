@@ -34,7 +34,8 @@ def command(args, cwd=None, timeout=300):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-ref", default="HEAD")
+    parser.add_argument("--source-ref", default="ca2c28ab78b28a4ec92c25e63ba499f78d6a3e7a",
+                        help="source revision (default: the frozen baseline for this prototype)")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
