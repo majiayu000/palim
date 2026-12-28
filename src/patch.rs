@@ -44,6 +44,11 @@ fn apply_borrowed(
             return apply_text_node(current, patch, "", fuzzy);
         }
     }
+    if let (Value::Array(source), Value::Object(edits)) = (left, change) {
+        if delta::is_array(edits) {
+            return array_borrowed(source, edits, "", strict, fuzzy).map(Value::Array);
+        }
+    }
     if let (Value::Object(source), Value::Object(edits)) = (left, change) {
         if !delta::is_array(edits)
             && edits
@@ -120,6 +125,12 @@ fn apply_node(
                 return Err(Error::new(path, "deletion old value does not match"));
             }
             return Ok(None);
+        }
+    }
+    if let (Some(Value::Array(source)), Value::Object(edits)) = (left, change) {
+        if delta::is_array(edits) {
+            return array_borrowed(source, edits, path, strict, fuzzy)
+                .map(|values| Some(Value::Array(values)));
         }
     }
     apply_node_owned(left.cloned(), change, path, strict, fuzzy)
@@ -202,14 +213,12 @@ fn apply_text_node(
     }))
 }
 
-fn array(
-    source: Vec<Value>,
-    change: &Map<String, Value>,
+fn array_layout(
+    source: &[Value],
+    parts: &delta::ArrayParts<'_>,
     path: &str,
     strict: bool,
-    fuzzy: Option<&crate::TextPatchOptions>,
-) -> Result<Vec<Value>, Error> {
-    let parts = delta::parts(change, path)?;
+) -> Result<usize, Error> {
     for (&index, change) in &parts.removals {
         let current = source.get(index).ok_or_else(|| {
             Error::new(&pointer(path, index), "original array index out of bounds")
@@ -240,6 +249,66 @@ fn array(
             ));
         }
     }
+    Ok(len)
+}
+
+fn array_borrowed(
+    source: &[Value],
+    change: &Map<String, Value>,
+    path: &str,
+    strict: bool,
+    fuzzy: Option<&crate::TextPatchOptions>,
+) -> Result<Vec<Value>, Error> {
+    let parts = delta::parts(change, path)?;
+    let len = array_layout(source, &parts, path, strict)?;
+    if !parts.moves.is_empty() || !parts.additions.is_empty() {
+        return array_owned(source.to_vec(), parts, len, path, strict, fuzzy);
+    }
+    // Original removals and target edits are already validated. Copy only
+    // surviving payloads and borrow replacements instead of cloning values
+    // that would immediately be discarded.
+    let mut result = Vec::with_capacity(len);
+    let mut removals = parts.removals.keys().copied().peekable();
+    let mut changes = parts.changes.into_iter().peekable();
+    for (index, value) in source.iter().enumerate() {
+        if removals.peek() == Some(&index) {
+            removals.next();
+            continue;
+        }
+        let target = result.len();
+        let value = if changes.peek().is_some_and(|(i, _)| *i == target) {
+            let (_, child) = changes.next().unwrap();
+            let at = pointer(path, target);
+            apply_node(Some(value), child, &at, strict, fuzzy)?
+                .ok_or_else(|| Error::new(&at, "target array deletion is invalid"))?
+        } else {
+            value.clone()
+        };
+        result.push(value);
+    }
+    Ok(result)
+}
+
+fn array(
+    source: Vec<Value>,
+    change: &Map<String, Value>,
+    path: &str,
+    strict: bool,
+    fuzzy: Option<&crate::TextPatchOptions>,
+) -> Result<Vec<Value>, Error> {
+    let parts = delta::parts(change, path)?;
+    let len = array_layout(&source, &parts, path, strict)?;
+    array_owned(source, parts, len, path, strict, fuzzy)
+}
+
+fn array_owned(
+    source: Vec<Value>,
+    parts: delta::ArrayParts<'_>,
+    len: usize,
+    path: &str,
+    strict: bool,
+    fuzzy: Option<&crate::TextPatchOptions>,
+) -> Result<Vec<Value>, Error> {
     // Without insertions or moves, compact the owned buffer in place before
     // applying edits at their validated target indices.
     if parts.moves.is_empty() && parts.additions.is_empty() {

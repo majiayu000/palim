@@ -1,0 +1,158 @@
+use palim::{Delta, TextPatchOptions, patch, patch_fuzzy, patch_owned};
+use serde_json::{Value, json};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+struct Tracker;
+thread_local! {
+    static LARGE: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+}
+#[global_allocator]
+static ALLOCATOR: Tracker = Tracker;
+const SIZE: usize = 131_071;
+
+fn count(size: usize) {
+    if size >= SIZE {
+        let _ = LARGE.try_with(|c| {
+            if let Some((n, bytes)) = c.get() {
+                c.set(Some((n + 1, bytes + size)));
+            }
+        });
+    }
+}
+
+unsafe impl GlobalAlloc for Tracker {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        count(size);
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+fn track<T>(operation: impl FnOnce() -> T) -> (T, (usize, usize)) {
+    LARGE.with(|c| c.set(Some((0, 0))));
+    let result = operation();
+    (result, LARGE.with(|c| c.replace(None)).unwrap())
+}
+
+#[test]
+fn borrowed_array_does_not_copy_discarded_payloads() {
+    let source = json!([
+        "a".repeat(SIZE),
+        "keep".repeat(SIZE / 4 + 1),
+        "b".repeat(SIZE),
+        "c".repeat(SIZE),
+        9
+    ]);
+    let delta = Delta::from_value(
+        json!({"_t":"a", "_0":[source[0],0,0], "_2":[source[2],0,0], "1":[source[3],7]}),
+    )
+    .unwrap();
+    let expected = json!([source[1], 7, 9]);
+    let forward = delta.to_forward_only();
+    let options = TextPatchOptions::default();
+    let modes = [
+        track(|| patch(&source, &delta)),
+        track(|| patch_fuzzy(&source, &delta, &options)),
+        track(|| forward.patch(&source)),
+    ];
+    let counts = modes.each_ref().map(|(_, count)| *count);
+    for (result, (requests, bytes)) in modes {
+        assert_eq!(result.unwrap(), expected);
+        eprintln!("large allocations {requests}, bytes {bytes}");
+    }
+    assert_eq!(source[0].as_str().unwrap().len(), SIZE);
+    assert_eq!(patch_owned(source.clone(), &delta).unwrap(), expected);
+    assert_eq!(counts, [(1, source[1].as_str().unwrap().len()); 3]);
+}
+
+#[test]
+fn borrowed_array_validation_and_target_mapping_match_owned() {
+    let mut count = 0;
+    for len in 0..=7 {
+        let source = Value::Array(
+            (0..len)
+                .map(|i| json!({"n":i, "a/~": [true, null, "雪"]}))
+                .collect(),
+        );
+        for mask in 0..(1 << len) {
+            let mut edits = serde_json::Map::new();
+            edits.insert("_t".into(), json!("a"));
+            let mut expected = vec![];
+            for i in 0..len {
+                if mask & (1 << i) != 0 {
+                    edits.insert(format!("_{i}"), json!([source[i], 0, 0]));
+                } else {
+                    let j = expected.len();
+                    if i % 2 == 0 {
+                        edits.insert(j.to_string(), json!({"n":[i,999]}));
+                        let mut row = source[i].clone();
+                        row["n"] = json!(999);
+                        expected.push(row);
+                    } else {
+                        expected.push(source[i].clone());
+                    }
+                }
+            }
+            let delta = Delta::from_value(Value::Object(edits)).unwrap();
+            let actual = patch(&source, &delta).unwrap();
+            assert_eq!(actual, Value::Array(expected));
+            assert_eq!(
+                actual.to_string(),
+                patch_owned(source.clone(), &delta).unwrap().to_string()
+            );
+            assert_eq!(actual, delta.to_forward_only().patch(&source).unwrap());
+            count += 1;
+        }
+    }
+    assert_eq!(count, 255);
+    let source = json!(["a".repeat(SIZE), 1, 2]);
+    for (raw, path, message) in [
+        (
+            json!({"_t":"a","_0":["wrong",0,0],"99":[2,7]}),
+            "/0",
+            "array operation old value does not match",
+        ),
+        (
+            json!({"_t":"a","_3":[0,0,0]}),
+            "/3",
+            "original array index out of bounds",
+        ),
+        (
+            json!({"_t":"a","_0":[source[0],0,0],"0":[9,4],"2":[2,7]}),
+            "/2",
+            "target array index out of bounds",
+        ),
+        (
+            json!({"_t":"a","_0":[source[0],0,0],"1":[9,4]}),
+            "/1",
+            "replacement old value does not match",
+        ),
+    ] {
+        let delta = Delta::from_value(raw).unwrap();
+        let error = patch(&source, &delta).unwrap_err();
+        assert_eq!(
+            (error.path.as_str(), error.message.as_str()),
+            (path, message)
+        );
+        let owned = patch_owned(source.clone(), &delta).unwrap_err();
+        assert_eq!((error.path, error.message), (owned.path, owned.message));
+    }
+    // Mixed structure keeps existing move/addition semantics.
+    for raw in [
+        json!({"_t":"a","_1":[1,2,3],"2":[1,9]}),
+        json!({"_t":"a","_1":[1,0,0],"1":[9]}),
+    ] {
+        let delta = Delta::from_value(raw).unwrap();
+        assert_eq!(
+            patch(&source, &delta).unwrap(),
+            patch_owned(source.clone(), &delta).unwrap()
+        );
+    }
+}
