@@ -145,8 +145,8 @@ with tempfile.TemporaryDirectory(prefix="palim-fix-bench-") as temporary:
         (project / "src/main.rs").write_text(RUST)
         (project / "Cargo.toml").write_text('[package]\nname="palim-performance-fixes-probe"\nversion="0.0.0"\nedition="2024"\n[dependencies]\npalim={path=' + json.dumps(str(source)) + '}\nserde_json={version="1.0",features=["float_roundtrip","arbitrary_precision"]}\njson-patch="4.2.0"\n')
         (project / "Cargo.lock").write_bytes((source / "Cargo.lock").read_bytes())
-        built = run(["cargo", "build", "--release", "--offline"], cwd=project)
-        environment["builds"][label] = {"command": "cargo build --release --offline", "exit_code": 0, "stderr": built.stderr, "lock_sha256": sha(project / "Cargo.lock")}
+        built = run(["cargo", "build", "--release", "--offline", "--target-dir", "target"], cwd=project)
+        environment["builds"][label] = {"command": "cargo build --release --offline --target-dir target", "exit_code": 0, "stderr": built.stderr, "lock_sha256": sha(project / "Cargo.lock")}
         binaries[label] = project / "target/release/palim-performance-fixes-probe"
         environment["versions"][label] = {"commit":run(["git","rev-parse","HEAD"],cwd=source).stdout.strip(),"source_sha256":{str(p.relative_to(source)):sha(p) for p in sorted((source/"src").rglob("*.rs")) if p.is_file()},"manifest_sha256":sha(source/"Cargo.toml"),"lock_sha256":sha(source/"Cargo.lock"),"binary_sha256":sha(binaries[label])}
         print(f"built {label} in its own target", flush=True)

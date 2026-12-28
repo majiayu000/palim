@@ -204,7 +204,7 @@ for label, source in [("baseline", baseline), ("candidate", candidate)]:
         (project/f"src/bin/{name}.rs").write_text("mod counter {"+counter+"}\n"+RUST)
     (project/"Cargo.toml").write_text('[package]\nname="palim-remaining-probe"\nversion="0.0.0"\nedition="2024"\n[dependencies]\npalim={path='+json.dumps(str(snapshot))+'}\nserde_json={version="1.0",features=["float_roundtrip","arbitrary_precision"]}\njson-patch="4.2.0"\n')
     shutil.copy2(source/"Cargo.lock",project/"Cargo.lock")
-    built = run(["cargo","build","--release","--offline","--bins"],cwd=project)
+    built = run(["cargo","build","--release","--offline","--bins","--target-dir","target"],cwd=project)
     environment["builds"][label] = dict(stderr=built.stderr,lock_sha256=sha(project/"Cargo.lock"))
     for name in ["timing","allocation"]:
         binaries[(label,name)] = project/f"target/release/{name}"

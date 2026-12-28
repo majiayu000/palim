@@ -42,7 +42,8 @@ def synthetic_run(root, divergent, c_locale=False):
         nonlocal checked_pipe
         command = Path(args[0])
         if command.name == "cargo":
-            bindir = Path(cwd) / "target" / "release"
+            target = args[args.index("--target-dir") + 1] if "--target-dir" in args else os.environ["CARGO_TARGET_DIR"]
+            bindir = Path(cwd) / target / "release"
             bindir.mkdir(parents=True)
             for kind in ("timing", "allocation"):
                 (bindir / kind).write_text("synthetic probe")
@@ -64,9 +65,12 @@ def synthetic_run(root, divergent, c_locale=False):
                                 cwd=cwd, **kwargs)
         return subprocess.CompletedProcess(args, 0, result, "")
 
-    with patch.object(subprocess, "run", side_effect=simulate), patch.object(
-        sys, "argv", list(map(str, (DRIVER, baseline, candidate, output)))
-    ), patch("platform.platform", return_value="synthetic"):
+    with (
+        patch.dict(os.environ, {"CARGO_TARGET_DIR": str(root / "shared-target")}),
+        patch.object(subprocess, "run", side_effect=simulate),
+        patch.object(sys, "argv", list(map(str, (DRIVER, baseline, candidate, output)))),
+        patch("platform.platform", return_value="synthetic"),
+    ):
         runpy.run_path(str(DRIVER), run_name="__main__")
 
 
