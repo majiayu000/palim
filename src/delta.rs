@@ -88,35 +88,48 @@ pub(crate) fn validate(value: &Value, path: &str, depth: usize) -> Result<(), Er
                 if key == "_t" {
                     continue;
                 }
-                let p = pointer(path, key);
+                // Simple array edits only need a full diagnostic pointer
+                // when their index, destination, or leaf validation fails.
+                let at_index = |mut error: Error| {
+                    error.path = pointer(path, key);
+                    error
+                };
                 if let Some(old) = key.strip_prefix('_') {
-                    index(old, &p)?;
+                    index(old, "").map_err(at_index)?;
                     match child.as_array().map(Vec::as_slice) {
                         Some([_, zero, marker]) if zero == &json!(0) && marker == &json!(0) => {}
                         Some([_, to, marker]) if marker == &json!(3) => {
-                            let to = target(to, &p)?;
+                            let to = target(to, "").map_err(at_index)?;
                             if !destinations.insert(to) {
-                                return Err(Error::new(&p, "duplicate insertion destination"));
+                                return Err(Error::new(
+                                    &pointer(path, key),
+                                    "duplicate insertion destination",
+                                ));
                             }
                         }
                         _ => {
                             return Err(Error::new(
-                                &p,
+                                &pointer(path, key),
                                 "original indices permit only deletion or move",
                             ));
                         }
                     }
                 } else {
-                    let i = index(key, &p)?;
-                    validate(child, &p, depth + 1)?;
+                    let i = index(key, "").map_err(at_index)?;
+                    if depth + 1 >= 128 || !child.as_array().is_some_and(|a| simple_leaf(a)) {
+                        validate(child, &pointer(path, key), depth + 1)?;
+                    }
                     if let Some(fields) = child.as_array() {
                         if fields.len() == 1 {
                             if !destinations.insert(i) {
-                                return Err(Error::new(&p, "duplicate insertion destination"));
+                                return Err(Error::new(
+                                    &pointer(path, key),
+                                    "duplicate insertion destination",
+                                ));
                             }
                         } else if fields.len() == 3 && fields[2] == json!(0) {
                             return Err(Error::new(
-                                &p,
+                                &pointer(path, key),
                                 "array deletion requires an original index",
                             ));
                         }
