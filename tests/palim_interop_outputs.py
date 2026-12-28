@@ -41,6 +41,25 @@ if (rows.some(row => !row.ok)) process.exitCode = 1;
 
 @unittest.skipUnless(os.name == "posix", "native runner stub uses a POSIX shebang")
 class InteropOutputs(unittest.TestCase):
+    def test_duplicate_names_fail_before_native_checks(self):
+        for names in (["same", "same"], ["keyed-mixed-0"], ["text-0"], [None], ["   "]):
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                tools = root / "tools"
+                tools.mkdir()
+                shutil.copy2(TOOLS / "interop.mjs", tools)
+                (tools / "node_modules").symlink_to(TOOLS / "node_modules", target_is_directory=True)
+                fixtures = root / "tests/fixtures"
+                fixtures.mkdir(parents=True)
+                (fixtures / "correctness.json").write_text(json.dumps([
+                    {"name": name, "left": 1, "right": 2} for name in names
+                ]))
+                result = subprocess.run(["node", "tools/interop.mjs"], cwd=root,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("interop fixture", result.stderr)
+                self.assertFalse((root / "results").exists())
+
     def test_success_and_failure_keep_reports_and_intermediate_files_separate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

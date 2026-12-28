@@ -27,6 +27,13 @@ for (let i=0;i<100;i++) {
   for (let j=0;j<8;j++) b.splice(rand(b.length+1),rand(4),...Array.from(words[rand(words.length)]));
   cases.push({name:`text-${i}`,left:a,right:b.join('')});
 }
+// The Rust apply report is joined by name; sharing a key can hide a missing or failed row.
+const caseNames = new Set();
+for (const {name} of cases) {
+  if (typeof name !== 'string' || !name.trim()) throw new Error('interop fixture needs a nonblank name');
+  if (caseNames.has(name)) throw new Error(`duplicate interop fixture name: ${name}`);
+  caseNames.add(name);
+}
 fs.mkdirSync(path('results'),{recursive:true});
 // Preserve the tracked historical reports and never mix two runs' inputs.
 const runDir = fs.mkdtempSync(path('results/interop-'));
