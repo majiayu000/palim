@@ -681,6 +681,13 @@ fn array_diff(
                                 filter(&remap(current), left, right)
                             }));
                     }
+                    if let Some(matcher) = options.array_item_matcher.clone() {
+                        let remap = remap.clone();
+                        projected_options.array_item_matcher =
+                            Some(Arc::new(move |current, left, right| {
+                                matcher(&remap(current), left, right)
+                            }));
+                    }
                     if let Some(filter) = options.property_filter.clone() {
                         projected_options.property_filter =
                             Some(Arc::new(move |name, left, right, current| {
