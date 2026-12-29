@@ -34,4 +34,5 @@ for(let sample=0;sample<5;sample++) {
 for(const s of [d,p,apply,rev])s.sort((a,b)=>a-b);
 console.log(JSON.stringify([{name:c.name,engine:'jsondiffpatch-js-0.7.6',ok:true,inverse_ok:isDeepStrictEqual(original,c.left),
   diff_ms:d[2],pipeline_ms:p[2],patch_ms:apply[2],reverse_ms:rev[2],diff_samples_ms:d,pipeline_samples_ms:p,
+  patch_samples_ms:apply,reverse_samples_ms:rev,
   patch_bytes:Buffer.byteLength(JSON.stringify(delta)),iterations,consumed}]));
