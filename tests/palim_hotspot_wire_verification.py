@@ -14,7 +14,7 @@ import zipfile
 DRIVER = Path(__file__).resolve().parents[1] / "tools" / "remaining-hotspots.py"
 
 
-def synthetic_run(root, divergent, c_locale=False):
+def synthetic_run(root, divergent, c_locale=False, check_manifest=False):
     baseline, candidate, output = (root / s for s in ("baseline", "candidate", "output"))
     for source in (baseline, candidate):
         for folder in ("src", "benches", "examples"):
@@ -42,6 +42,13 @@ def synthetic_run(root, divergent, c_locale=False):
         nonlocal checked_pipe
         command = Path(args[0])
         if command.name == "cargo":
+            if check_manifest:
+                import tomllib
+                with (Path(cwd) / "Cargo.toml").open("rb") as manifest:
+                    dep = tomllib.load(manifest)["dependencies"]["palim"]["path"]
+                expected = output / "sources" / Path(cwd).name
+                if (Path(cwd) / dep).resolve() != expected.resolve():
+                    raise ValueError(f"manifest points at {dep!r}, expected {expected}")
             target = args[args.index("--target-dir") + 1] if "--target-dir" in args else os.environ["CARGO_TARGET_DIR"]
             bindir = Path(cwd) / target / "release"
             bindir.mkdir(parents=True)
@@ -89,6 +96,15 @@ class HotspotWireVerification(unittest.TestCase):
             self.assertTrue(rows)
             self.assertTrue(all(r["identical_output"] for r in rows))
 
+    @unittest.skipIf(sys.version_info < (3, 11), "requires the standard TOML parser")
+    def test_unicode_snapshot_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Palim 📦"
+            result = subprocess.run([sys.executable, __file__, "--synthetic", str(root), "0",
+                                     "--check-manifest"], capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((root / "output/summary.json").is_file())
+
     def test_wire_equality_gate_in_normal_and_optimized_python(self):
         for flags in ([], ["-O"]):
             for divergent in (False, True):
@@ -112,6 +128,7 @@ class HotspotWireVerification(unittest.TestCase):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--synthetic"]:
-        synthetic_run(Path(sys.argv[2]), bool(int(sys.argv[3])), "--c-locale" in sys.argv[4:])
+        synthetic_run(Path(sys.argv[2]), bool(int(sys.argv[3])), "--c-locale" in sys.argv[4:],
+                      "--check-manifest" in sys.argv[4:])
     else:
         unittest.main()

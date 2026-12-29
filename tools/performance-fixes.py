@@ -143,7 +143,9 @@ with tempfile.TemporaryDirectory(prefix="palim-fix-bench-") as temporary:
         project = scratch / label
         (project / "src").mkdir(parents=True)
         (project / "src/main.rs").write_text(RUST)
-        (project / "Cargo.toml").write_text('[package]\nname="palim-performance-fixes-probe"\nversion="0.0.0"\nedition="2024"\n[dependencies]\npalim={path=' + json.dumps(str(source)) + '}\nserde_json={version="1.0",features=["float_roundtrip","arbitrary_precision"]}\njson-patch="4.2.0"\n')
+        # TOML accepts literal UTF-8, but forbids JSON surrogate pairs and raw DEL.
+        dependency_path = json.dumps(str(source), ensure_ascii=False).replace("\x7f", "\\u007f")
+        (project / "Cargo.toml").write_text('[package]\nname="palim-performance-fixes-probe"\nversion="0.0.0"\nedition="2024"\n[dependencies]\npalim={path=' + dependency_path + '}\nserde_json={version="1.0",features=["float_roundtrip","arbitrary_precision"]}\njson-patch="4.2.0"\n', encoding="utf-8")
         (project / "Cargo.lock").write_bytes((source / "Cargo.lock").read_bytes())
         built = run(["cargo", "build", "--release", "--offline", "--target-dir", "target"], cwd=project)
         environment["builds"][label] = {"command": "cargo build --release --offline --target-dir target", "exit_code": 0, "stderr": built.stderr, "lock_sha256": sha(project / "Cargo.lock")}

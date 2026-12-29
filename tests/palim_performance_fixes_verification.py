@@ -37,6 +37,13 @@ def synthetic_driver(kind, root):
         if command == "git":
             return subprocess.CompletedProcess(args, 0, "mock commit", "")
         if command == "cargo":
+            if kind == "unicode-manifest":
+                import tomllib
+                with (Path(cwd) / "Cargo.toml").open("rb") as manifest:
+                    dep = tomllib.load(manifest)["dependencies"]["palim"]["path"]
+                expected = baseline if Path(cwd).name == "baseline" else candidate
+                if (Path(cwd) / dep).resolve() != expected.resolve():
+                    raise ValueError(f"manifest points at {dep!r}, expected {expected}")
             target = args[args.index("--target-dir") + 1] if "--target-dir" in args else os.environ["CARGO_TARGET_DIR"]
             binary = Path(cwd) / target / "release/palim-performance-fixes-probe"
             binary.parent.mkdir(parents=True, exist_ok=True)
@@ -93,7 +100,7 @@ def synthetic_driver(kind, root):
 class ComparisonVerification(unittest.TestCase):
     def execute(self, kind, optimized, env=None):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp) / "Palim 📦" if kind == "unicode-manifest" else Path(tmp)
             result = subprocess.run(
                 [sys.executable, *(["-O"] if optimized else []), __file__,
                  "--synthetic-driver", kind, str(root)], text=True, capture_output=True, env=env
@@ -110,6 +117,12 @@ class ComparisonVerification(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(summary["comparison"])
         self.assertTrue(all(r["identical_output"] for r in summary["comparison"]))
+
+    @unittest.skipIf(sys.version_info < (3, 11), "requires the standard TOML parser")
+    def test_unicode_checkout_manifest(self):
+        result, summary = self.execute("unicode-manifest", False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(summary["comparison"])
 
     def test_bad_roundtrip_is_fatal(self):
         for optimized in (False, True):
