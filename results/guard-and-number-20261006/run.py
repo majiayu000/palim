@@ -23,7 +23,8 @@ def main():
     repo = report.parent.parent
     evidence = json.loads((report / "measurements.json").read_text())
     previous = repo / evidence["previous_evidence"]["path"]
-    assert digest(previous.read_bytes()) == evidence["previous_evidence"]["sha256"]
+    if digest(previous.read_bytes()) != evidence["previous_evidence"]["sha256"]:
+        raise RuntimeError("previous evidence digest mismatch")
     root = Path(tempfile.mkdtemp(prefix="palim-guard-number-"))
     print(root, flush=True)
 
@@ -32,13 +33,15 @@ def main():
         fixtures.mkdir()
         for name, entry in evidence["previous_evidence"]["fixture_entries"].items():
             data = archive.read(entry)
-            assert digest(data) == evidence["environment"]["fixtures"][name]
+            if digest(data) != evidence["environment"]["fixtures"][name]:
+                raise RuntimeError(f"fixture digest mismatch: {name}")
             (fixtures / name).write_bytes(data)
         for label in ["baseline", "final"]:
             for relative, expected in evidence["environment"]["source_hashes"][label].items():
                 data = (archive.read("candidate/" + relative) if label == "baseline"
                         else evidence["candidate_files"][relative].encode())
-                assert digest(data) == expected, (label, relative)
+                if digest(data) != expected:
+                    raise RuntimeError(f"source digest mismatch: {label}/{relative}")
                 path = root / label / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
@@ -70,7 +73,8 @@ def main():
             [str(executables[label]), "json-patch" if label == "json-patch" else mode, str(fixture)],
             timeout=240))
         row["wire_sha256"] = digest(row.pop("wire").encode())
-        assert row["self_verified"]
+        if row.get("self_verified") is not True:
+            raise RuntimeError(f"timing probe did not verify: {label}/{case}/{mode}")
         row.update(label=label, case=case, mode=mode, repeat=repeat,
                    wall_seconds=time.monotonic() - started)
         for metric in ["core", "pipeline"]:
@@ -109,13 +113,15 @@ def main():
     summary = []
     for case, mode, label in dict.fromkeys((r["case"], r["mode"], r["label"]) for r in records):
         group = [r for r in records if (r["case"], r["mode"], r["label"]) == (case, mode, label)]
-        assert len(group) == repeats and len({r["wire_sha256"] for r in group}) == 1
+        if len(group) != repeats or len({r["wire_sha256"] for r in group}) != 1:
+            raise RuntimeError(f"unstable timing group: {label}/{case}/{mode}")
         summary.append(dict(case=case, mode=mode, label=label, wire_sha256=group[0]["wire_sha256"],
             wire_bytes=group[0]["wire_bytes"], processes=len(group),
             **{k + "_ms": statistics.median(r[k + "_ms"] for r in group) for k in ["core", "pipeline"]}))
     for case in cases:
         paired = [r for r in summary if r["case"] == case and r["mode"] == "plain" and r["label"] in ["baseline", "final"]]
-        assert len({r["wire_sha256"] for r in paired}) == 1
+        if len(paired) != 2 or len({r["wire_sha256"] for r in paired}) != 1:
+            raise RuntimeError(f"plain output mismatch: {case}")
     save("summary.json", summary)
 
     allocation_cases = [("add-wide-10000", "plain"), ("add-wide-100000", "plain"),
@@ -135,7 +141,8 @@ def main():
                 [str(executable), str(fixtures / (case + ".json")), "json-patch" if label == "json-patch" else mode],
                 timeout=240))
             row.update(case=case, label=label, mode=mode, wire_sha256=digest(row.pop("wire").encode()))
-            assert row["roundtrip_verified"] and row["allocation"]["final_live_delta_bytes"] == 0
+            if row.get("roundtrip_verified") is not True or row["allocation"]["final_live_delta_bytes"] != 0:
+                raise RuntimeError(f"allocation probe did not verify: {label}/{case}/{mode}")
             allocations.append(row)
     save("allocations.json", allocations)
     save("replay.json", dict(quick=args.quick, timing_processes=len(records), allocation_probes=len(allocations),
