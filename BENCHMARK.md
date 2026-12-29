@@ -289,13 +289,12 @@ Rust 1.85 库检查、JS 互通和 60 秒 fuzz；全部通过。
 3 个独立进程，共 **48 个测量与正确性验收**。
 重复 ID 负载的进程中位数分别为 11.464、11.407、11.485 ms。
 正式 pipeline 与上述预解析探针的边界不同，不能直接拼成前后倍率。
-[正式原始样本和环境](results/standard-benchmark-pipeline-20261001T144404.173244Z/comparison.json)
-保留了源码、runner、binary、fixture 与 Cargo.lock 哈希。
+[48 次原始测量](results/standard-benchmark-pipeline-20261001T144404.173244Z/comparison.json)与[源码、runner、binary、fixture 和 Cargo.lock 哈希](results/standard-benchmark-pipeline-20261001T144404.173244Z/environment.json)分别保存。
 
-复现该组合：
+在当前主线上复跑相同的数字配置和 guarded pipeline（所得是本次构建的新测量）：
 
 ```sh
-cargo build --release --example standard_bench --locked
+cargo build --release --example standard_bench --features exact-numbers --locked
 python3 tools/standard-benchmark.py --task pipeline --engine optimized-guarded
 ```
 
