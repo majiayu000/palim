@@ -3,6 +3,8 @@
 日期：2026-10-01。范围：可逆 JSON 变更、标准补丁、Merge Patch、可配置比较报告。
 实施前跨生态调查保留在 [COMPARISON.md](COMPARISON.md)，性能见 [BENCHMARK.md](BENCHMARK.md)。
 
+版本说明：下文的任意精度数字设计对应 0.2 的默认配置。从 0.3 起，Palim 默认沿用 serde_json 的常规数字解析，超出范围的输入可能被舍入或拒绝。需要保留精确十进制输入时，启用 `exact-numbers` 并从 JSON 文本解析。两种配置下，RFC `test` 与比较报告都按数学值比较已解析的数字。详见 [API 指南](API_GUIDE.md)。
+
 ## 功能与验收
 
 | 能力 | 行为 | 验收方式 |
