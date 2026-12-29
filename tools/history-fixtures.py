@@ -12,6 +12,7 @@ import sys
 
 out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
+fixtures = {}
 
 # ID move + edit: rotate a list, modify the moved item, remove and add a task.
 left = [{"id": f"task-{i}", "title": f"Task {i}", "done": False,
@@ -42,4 +43,19 @@ edited["edges"].append({"from": ["node-1999", "text"], "to": ["added", "text"],
 for name, a, b in [("id-history-2000", left, right), ("helixflow-schema-2000", graph, edited)]:
     # The published fixture checksums include one LF, on every platform.
     payload = json.dumps({"name": name, "left": a, "right": b}, separators=(",", ":")) + "\n"
-    (out / f"{name}.json").write_bytes(payload.encode("utf-8"))
+    fixtures[out / f"{name}.json"] = payload.encode("utf-8")
+
+# Validate the whole pair before creating either file; allow identical reruns.
+pending = []
+for path, payload in fixtures.items():
+    try:
+        existing = path.read_bytes()
+    except FileNotFoundError:
+        pending.append((path, payload))
+    else:
+        if existing != payload:
+            raise SystemExit(f"refusing to overwrite different fixture: {path}")
+
+for path, payload in pending:
+    with path.open("xb") as target:
+        target.write(payload)

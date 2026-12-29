@@ -30,6 +30,32 @@ class HistoryFixtureBytes(unittest.TestCase):
             subprocess.run([sys.executable, str(SCRIPT), str(out)], check=True)
             self.assert_published(out)
 
+    def test_conflicting_second_fixture_leaves_first_absent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            first, second = (out / name for name in CHECKSUMS)
+            second.write_bytes(b"saved input")
+            result = subprocess.run([sys.executable, str(SCRIPT), str(out)], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(first.exists())
+            self.assertEqual(second.read_bytes(), b"saved input")
+
+    def test_existing_matching_fixtures_need_no_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            subprocess.run([sys.executable, str(SCRIPT), str(out)], check=True)
+            normal_open = Path.open
+
+            def no_output_write(path, mode="r", *args, **kwargs):
+                if path.parent == out and any(c in mode for c in "wax+"):
+                    self.fail(f"attempt to rewrite {path.name}")
+                return normal_open(path, mode, *args, **kwargs)
+
+            with patch.object(Path, "open", no_output_write), patch.object(
+                    sys, "argv", [str(SCRIPT), str(out)]):
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+            self.assert_published(out)
+
     def test_platform_text_newline_does_not_change_fixture_hashes(self):
         normal_open = Path.open
 
