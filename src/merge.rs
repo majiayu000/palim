@@ -109,6 +109,15 @@ fn apply(target: &mut Value, patch: &Value) {
                 return;
             }
         }
+        // Equal-size arrays with a full backing vector can replace each
+        // element exactly while reusing the outer allocation. Do not retain
+        // excess capacity or alter shorter/longer replacement behavior.
+        if let (Value::Array(current), Value::Array(next)) = (&mut *target, patch) {
+            if current.len() == next.len() && current.capacity() == current.len() {
+                current.clone_from(next);
+                return;
+            }
+        }
         *target = patch.clone();
         return;
     };
