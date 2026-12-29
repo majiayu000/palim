@@ -124,7 +124,9 @@ fn main() -> Result<()> {
             None => Patch::default(),
         }
     } else if matches!(task, "apply" | "inverse") {
-        let supplied = fixture.get("patch").ok_or("fixture has no supplied patch")?;
+        let supplied = fixture
+            .get("patch")
+            .ok_or("fixture has no supplied patch")?;
         serde_json::from_value(supplied.clone())?
     } else {
         generate(engine, &dp, left, right)?
