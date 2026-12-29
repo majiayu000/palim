@@ -13,13 +13,18 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def write_frozen(path, content):
+    # Preserve the exact archived UTF-8 bytes regardless of locale or newline mode.
+    path.write_bytes(content.encode('utf-8'))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--quick', action='store_true', help='two small cases, one process per configuration')
     args = parser.parse_args()
     report = Path(__file__).resolve().parent
     repo = report.parent.parent
-    data = json.loads((report / 'measurements.json').read_text())
+    data = json.loads((report / 'measurements.json').read_bytes())
     previous = data['previous_evidence']
     archive_path = repo / previous['path']
     assert digest(archive_path.read_bytes()) == previous['sha256']
@@ -31,7 +36,7 @@ def main():
         for name, entry in previous['fixture_entries'].items():
             (fixtures / name).write_bytes(archive.read(entry))
     for name, content in data['extra_fixtures'].items():
-        (fixtures / name).write_text(content)
+        write_frozen(fixtures / name, content)
     for section in [*data['steps'], data['comparison']]:
         for name, expected in section['environment']['fixture_hashes'].items():
             assert digest((fixtures / (name + '.json')).read_bytes()) == expected
@@ -46,13 +51,13 @@ def main():
         for relative, content in files.items():
             path = root / label / relative
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content)
+            write_frozen(path, content)
         probe = root / ('probe-' + label)
         (probe / 'src').mkdir(parents=True)
-        (probe / 'Cargo.toml').write_text(data['probe']['cargo'].replace('../final', '../' + label))
-        (probe / 'Cargo.lock').write_text(data['probe']['lock'])
+        write_frozen(probe / 'Cargo.toml', data['probe']['cargo'].replace('../final', '../' + label))
+        write_frozen(probe / 'Cargo.lock', data['probe']['lock'])
         for name, content in data['probe']['sources'].items():
-            (probe / 'src' / name).write_text(content)
+            write_frozen(probe / 'src' / name, content)
         subprocess.run(['cargo', 'build', '--release', '--locked', '--manifest-path',
                         str(probe / 'Cargo.toml')], check=True)
 
