@@ -18,6 +18,27 @@ SPEC.loader.exec_module(benchmark)
 
 
 class ExplicitCases(unittest.TestCase):
+    def test_dump_preserves_fixture_bytes_across_host_newlines(self):
+        import benchmark as native
+
+        class Capture(io.BytesIO):
+            def close(self):
+                pass  # Inspect the bytes after the writer exits its context.
+
+        for driver in (native, benchmark):
+            with self.subTest(driver=driver.__name__):
+                raw = Capture()
+
+                def open_output(path, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+                    if "b" in mode:
+                        return raw
+                    return io.TextIOWrapper(raw, encoding=encoding or "utf-8",
+                                            newline="\r\n" if newline is None else newline)
+
+                with patch.object(Path, "open", open_output), patch.object(Path, "mkdir"):
+                    driver.dump(Path("fixture.json"), {"city": "温"})
+                self.assertEqual(raw.getvalue(), b'{\n  "city": "\\u6e29"\n}\n')
+
     def cli(self, task, names, engine="plain"):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "new benchmark run"
