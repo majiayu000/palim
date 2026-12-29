@@ -127,6 +127,15 @@ fn apply_node(
             return Ok(None);
         }
     }
+    if let Some([Value::String(patch), _, marker]) = change.as_array().map(Vec::as_slice) {
+        if marker == &json!(2) {
+            let current = left
+                .and_then(Value::as_str)
+                .ok_or_else(|| Error::new(path, "text patch requires a string"))?;
+            // Borrow edited child strings just as the root text path does.
+            return apply_text_node(current, patch, path, fuzzy).map(Some);
+        }
+    }
     if let (Some(Value::Array(source)), Value::Object(edits)) = (left, change) {
         if delta::is_array(edits) {
             return array_borrowed(source, edits, path, strict, fuzzy)
