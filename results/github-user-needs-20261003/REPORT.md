@@ -110,8 +110,8 @@ JS 运行限制记录为 1 GiB V8 old-space、30 秒超时；本轮均正常完�
 npm ci --prefix /path/to/palim/tools --ignore-scripts --no-audit --no-fund
 python3 /path/to/palim/results/github-user-needs-20261003/verify.py \
   /path/to/palim \
-  /path/to/palim/results/github-user-needs-20261003 \
+  /path/to/palim/results/github-user-needs-replay \
   /path/to/palim/tools
 ```
 
-构建使用 `cargo build --release --offline`，依赖需已缓存。再次运行会重写本目录 verification.json；如要保留旧结果，可将输出参数指向新目录。不同机器的时延可以变化，正确性观察应独立验收。实际脚本包含完整小型 Rust/JS 消费者，源码与输入哈希记录在结果中。
+构建使用 `cargo build --release --offline`，依赖需已缓存。上例会创建独立的输出目录，保留已发布的 verification.json。再次使用同一输出目录会覆盖其中的 verification.json。不同机器的时延可以变化，正确性观察应独立验收。实际脚本包含完整小型 Rust/JS 消费者，源码与输入哈希记录在结果中。

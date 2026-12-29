@@ -168,6 +168,7 @@ def run(command, **kwargs):
     return r
 
 repo, out, js_tools = map(lambda x: Path(x).resolve(), sys.argv[1:4])
+out.mkdir(parents=True, exist_ok=True)
 fixtures = Path(__file__).with_name('fixtures.json')
 inputs = json.loads(fixtures.read_text())
 def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
