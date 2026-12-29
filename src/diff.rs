@@ -417,6 +417,10 @@ fn custom_matches(
                 .collect()
         })
         .collect();
+    // No candidates means no augmenting paths; matcher calls are already complete.
+    if candidates.iter().all(Vec::is_empty) {
+        return Vec::new();
+    }
     let mut old_for_new = vec![None; b.len()];
     let mut new_for_old = vec![None; a.len()];
     let mut visited_old = vec![0; a.len()];
