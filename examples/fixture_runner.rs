@@ -152,6 +152,44 @@ fn run(dp: &DiffPatcher, input: &Value, mode: &str) -> Result<Value> {
     }
     Ok(output)
 }
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().collect();
+    // Only the mode is text. Keep the fixture path in the native OS encoding.
+    let mode = args.get(1).and_then(|arg| arg.to_str()).unwrap_or("");
+    if args.len() != 3 || !matches!(mode, "generate" | "apply" | "benchmark") {
+        return Err("usage: fixture_runner generate|apply|benchmark FILE|-".into());
+    }
+    let data: Value = if args[2] == "-" {
+        serde_json::from_reader(io::stdin().lock())?
+    } else {
+        serde_json::from_slice(&fs::read(&args[2])?)?
+    };
+    let inputs = data
+        .as_array()
+        .map_or_else(|| vec![&data], |a| a.iter().collect());
+    let dp = DiffPatcher::new(DiffOptions {
+        object_hash: Some(Arc::new(|v, _| v.get("id").map(Value::to_string))),
+        ..Default::default()
+    });
+    let mut failed = false;
+    let mut outputs = Vec::new();
+    for input in inputs {
+        match run(&dp, input, mode) {
+            Ok(v) => outputs.push(v),
+            Err(e) => {
+                failed = true;
+                outputs.push(json!({"name":input["name"],"ok":false,"error":e.to_string()}));
+            }
+        }
+    }
+    println!("{}", serde_json::to_string(&outputs)?);
+    if failed {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod fixture_fields_tests {
     use super::*;
@@ -210,41 +248,4 @@ mod fixture_fields_tests {
             assert_eq!(run(&dp, &record, mode).unwrap()["ok"], true);
         }
     }
-}
-
-fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args_os().collect();
-    // Only the mode is text. Keep the fixture path in the native OS encoding.
-    let mode = args.get(1).and_then(|arg| arg.to_str()).unwrap_or("");
-    if args.len() != 3 || !matches!(mode, "generate" | "apply" | "benchmark") {
-        return Err("usage: fixture_runner generate|apply|benchmark FILE|-".into());
-    }
-    let data: Value = if args[2] == "-" {
-        serde_json::from_reader(io::stdin().lock())?
-    } else {
-        serde_json::from_slice(&fs::read(&args[2])?)?
-    };
-    let inputs = data
-        .as_array()
-        .map_or_else(|| vec![&data], |a| a.iter().collect());
-    let dp = DiffPatcher::new(DiffOptions {
-        object_hash: Some(Arc::new(|v, _| v.get("id").map(Value::to_string))),
-        ..Default::default()
-    });
-    let mut failed = false;
-    let mut outputs = Vec::new();
-    for input in inputs {
-        match run(&dp, input, mode) {
-            Ok(v) => outputs.push(v),
-            Err(e) => {
-                failed = true;
-                outputs.push(json!({"name":input["name"],"ok":false,"error":e.to_string()}));
-            }
-        }
-    }
-    println!("{}", serde_json::to_string(&outputs)?);
-    if failed {
-        std::process::exit(1);
-    }
-    Ok(())
 }
