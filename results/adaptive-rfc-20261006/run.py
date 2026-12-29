@@ -10,6 +10,7 @@ import shutil
 import statistics
 import subprocess
 import tarfile
+import tempfile
 import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -107,8 +108,8 @@ def frozen(work, evidence, output):
             shutil.copyfile(work / label / name, source / name)
         rfc = source / 'src/rfc.rs'
         rfc.write_text(rfc.read_text() + prior['modules'])
-        destination = oracle / f'{label}-output'
-        destination.mkdir(exist_ok=True)
+        # A successful process must produce this run's files itself.
+        destination = pathlib.Path(tempfile.mkdtemp(prefix=f'{label}-output-', dir=oracle))
         env = os.environ.copy()
         env.update(CARGO_TARGET_DIR=str(oracle / f'target-{label}'),
                    PALIM_INDEX_ORACLE_OUTPUT_DIR=str(destination),
