@@ -418,7 +418,7 @@ Apple M2 Max，Rust 1.97.0，Node 24.14.0；parse→diff→serialize 完整 nati
 
 native 的 500 项半区交换只有 0.1489 ms、4,400 B，说明瓶颈主要在转换步骤。新测量是一次进程内有限样本，不能作为所有平台的稳定倍率；没有测进程 RSS或每库分配。
 
-旧原型评估将部分 typed Patch 先转 Value 才计 diff，预热也不同；且部分正确性失败的行仍有时间记录，必须排除。这些数字不能拼进当前库的纯 diff 排名。[旧 harness](../jsondiffpatch-evaluation/src/main.rs)
+旧原型评估将部分 typed Patch 先转 Value 才计 diff，预热也不同；且部分正确性失败的行仍有时间记录，必须排除。这些数字不能拼进当前库的纯 diff 排名。旧原型 harness 不在本仓库中；[本轮补测源码与 27 条原始结果](results/comparison-review.json) 可供复核。
 
 ### 7. 互通和测试证据的真实边界
 
