@@ -1,5 +1,6 @@
 """Native benchmark reruns must never replace published or earlier samples."""
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -24,12 +25,14 @@ class NativeBenchmarkOutput(unittest.TestCase):
                           out / "fixtures/tiny.json"]
             for file in historical:
                 file.write_bytes(b"historical bytes\n")
-            case = {"name": "tiny", "left": 1, "right": 2, "skip_js": True}
+            # The same fixture name may describe different input in a later run.
+            cases = {ok: {"name": "tiny", "left": 1, "right": value, "skip_js": True}
+                     for ok, value in ((True, 2), (False, 3))}
 
             def launch(ok):
                 log = io.StringIO()
                 with (patch.object(benchmark, "ROOT", root), patch.object(benchmark, "OUT", out),
-                      patch.object(benchmark, "inputs", return_value=[case]),
+                      patch.object(benchmark, "inputs", return_value=[cases[ok]]),
                       patch.object(benchmark, "run", return_value={"ok": ok}),
                       patch.object(benchmark.platform, "platform", return_value="synthetic"),
                       patch.object(benchmark.subprocess, "check_output", return_value="test"),
@@ -49,11 +52,13 @@ class NativeBenchmarkOutput(unittest.TestCase):
             outcomes = []
             for run in runs:
                 fixture = run / "fixtures/tiny.json"
-                self.assertEqual(json.loads(fixture.read_text()), case)
                 environment = json.loads((run / "benchmark-environment.json").read_text())
-                self.assertIn("tiny", environment["fixture_sha256"])
                 rows = json.loads((run / "comparison.json").read_text())
                 measured, = [row for row in rows if "ok" in row]
+                payload = fixture.read_bytes()
+                self.assertEqual(json.loads(payload), cases[measured["ok"]])
+                self.assertEqual(environment["fixture_sha256"],
+                                 {"tiny": hashlib.sha256(payload).hexdigest()})
                 outcomes.append(measured["ok"])
                 self.assertIn(str(run), logs[0 if measured["ok"] else 1])
             self.assertCountEqual(outcomes, [True, False])
