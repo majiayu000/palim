@@ -64,7 +64,15 @@ def run(cmd):
         os.killpg(p.pid,signal.SIGKILL);out,err=p.communicate()
         return {'ok':False,'error':'60 second timeout'}
     if p.returncode: return {'ok':False,'error':err[-4000:],'stdout':out[-2000:]}
-    result=json.loads(out.strip().splitlines()[-1])[0]
+    lines=out.strip().splitlines()
+    try:
+        rows=json.loads(lines[-1]) if lines else None
+    except json.JSONDecodeError:
+        rows=None
+    if not (isinstance(rows,list) and len(rows)==1 and isinstance(rows[0],dict)
+            and type(rows[0].get('ok')) is bool):
+        return {'ok':False,'error':'expected exactly one benchmark result with boolean ok'}
+    result=rows[0]
     result['rss_mib']=peak_rss_mib(timecmd,err)
     result['process_seconds']=time.monotonic()-start
     return result
