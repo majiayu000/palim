@@ -12,7 +12,11 @@ fn saved_373_document_pairs() {
         ..Default::default()
     });
     for case in cases {
-        let (a, b) = (&case["left"], &case["right"]);
+        let required = |field: &str| {
+            case.get(field)
+                .unwrap_or_else(|| panic!("{}: missing fixture field {field}", case["name"]))
+        };
+        let (a, b) = (required("left"), required("right"));
         if let Some(d) = dp.diff(a, b).unwrap() {
             let decoded: Delta = serde_json::from_value(d.as_value().clone()).unwrap();
             assert_eq!(patch(a, &decoded).unwrap(), *b, "{}", case["name"]);
