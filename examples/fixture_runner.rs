@@ -148,7 +148,8 @@ fn run(dp: &DiffPatcher, input: &Value, mode: &str) -> Result<Value> {
         reverse_samples.sort_by(f64::total_cmp);
         output = json!({"name":input["name"],"engine":"palim","ok":true,"patch_bytes":bytes,
             "diff_ms":diff_samples[2],"pipeline_ms":pipeline_samples[2],"patch_ms":patch_samples[2],"reverse_ms":reverse_samples[2],
-            "diff_samples_ms":diff_samples,"pipeline_samples_ms":pipeline_samples,"iterations":iterations});
+            "diff_samples_ms":diff_samples,"pipeline_samples_ms":pipeline_samples,
+            "patch_samples_ms":patch_samples,"reverse_samples_ms":reverse_samples,"iterations":iterations});
     }
     Ok(output)
 }
