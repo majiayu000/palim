@@ -9,16 +9,21 @@ use std::{borrow::Cow, fmt::Write};
 
 pub(super) fn invert_with_target(left: &Value, patch: &Patch) -> Result<(Patch, Value), Error> {
     delta::check_depth(left, 128)?;
-    let mut shadow = left.clone();
+    let mut shadow = Cow::Borrowed(left);
     let mut inverse = Vec::new();
     for (index, op) in patch.0.iter().enumerate() {
+        // A failed leading test cannot need an inverse or a mutable snapshot.
+        if let (Cow::Borrowed(source), PatchOperation::Test(test)) = (&shadow, op) {
+            crate::test_standard(source, test, index, 128)?;
+            continue;
+        }
         let undo = record_inverse(&shadow, op, &mut inverse);
         // Validate the original step before reporting any inverse error.
-        crate::apply_json_patch_step(&mut shadow, op, index)?;
+        crate::apply_json_patch_step(shadow.to_mut(), op, index)?;
         undo?;
     }
     inverse.reverse();
-    Ok((Patch(inverse), shadow))
+    Ok((Patch(inverse), shadow.into_owned()))
 }
 
 // Keep json!'s payload normalization, without a temporary operation object.

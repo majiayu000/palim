@@ -86,3 +86,36 @@ fn test_only_inverses_validate_without_cloning_the_document() {
         "large allocations for test-only inverses"
     );
 }
+
+#[test]
+fn mixed_inverse_rejects_stale_leading_tests_without_cloning_the_document() {
+    let left = json!({"payload": "a".repeat(128 * 1024), "revision": 3});
+    for successful_prefix in 0..=2 {
+        let valid = json!({"op":"test", "path":"/revision", "value":3.0});
+        let mut operations = vec![valid; successful_prefix];
+        operations.push(json!({"op":"test", "path":"/revision", "value":4}));
+        operations.push(json!({"op":"replace", "path":"/revision", "value":5}));
+        let patch: Patch = serde_json::from_value(Value::Array(operations)).unwrap();
+        let expected = apply_json_patch(&left, &patch).unwrap_err();
+        for invert in [invert_json_patch, invert_json_patch_guarded] {
+            LARGE.with(|count| count.set(Some(0)));
+            let error = invert(&left, &patch).unwrap_err();
+            let large = LARGE.with(|count| count.replace(None)).unwrap();
+            assert_eq!(error, expected);
+            assert_eq!(large, 0, "a failed leading test copied the baseline");
+        }
+    }
+
+    // A test after a write must see the new value.
+    let patch: Patch = serde_json::from_value(json!([
+        {"op":"test", "path":"/revision", "value":3},
+        {"op":"replace", "path":"/revision", "value":5},
+        {"op":"test", "path":"/revision", "value":5}
+    ]))
+    .unwrap();
+    let right = apply_json_patch(&left, &patch).unwrap();
+    for invert in [invert_json_patch, invert_json_patch_guarded] {
+        let undo = invert(&left, &patch).unwrap();
+        assert_eq!(apply_json_patch(&right, &undo).unwrap(), left);
+    }
+}
