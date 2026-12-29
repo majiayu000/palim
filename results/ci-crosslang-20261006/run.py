@@ -4,11 +4,28 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import zipfile
+
+
+def replay_runner_source(source):
+    # Only adapt the frozen runner's host metadata, never its timed operations.
+    probe = "subprocess.check_output(['sysctl','-n','machdep.cpu.brand_string'],text=True).strip()"
+    if source.count(probe) != 1:
+        raise ValueError("expected one frozen CPU metadata probe")
+    brand = None
+    if platform.system() == 'Darwin':
+        try:
+            brand = subprocess.check_output(
+                ['sysctl', '-n', 'machdep.cpu.brand_string'], text=True,
+                stderr=subprocess.DEVNULL).strip() or None
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    return source.replace(probe, repr(brand))
 
 
 def main():
@@ -45,7 +62,7 @@ def main():
         if path.is_file():
             assert hashlib.sha256(path.read_bytes()).hexdigest() == expected, relative
     (cross / 'registry.json').write_text(json.dumps(matrix['registry'], indent=2) + '\n')
-    runner = matrix['runner_source']
+    runner = replay_runner_source(matrix['runner_source'])
     if args.quick:
         runner = runner.replace('registry=json.loads', "cases=[c for c in cases if c['case']=='small-config-edit']\nregistry=json.loads")
         runner = runner.replace('range(3)', 'range(1)').replace('3 independent processes', '1 quick-check process')
