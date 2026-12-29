@@ -6,7 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'results'
 def dump(path,data):
     path.parent.mkdir(parents=True,exist_ok=True)
-    path.write_text(json.dumps(data,ensure_ascii=True,indent=2)+'\n')
+    path.write_bytes((json.dumps(data,ensure_ascii=True,indent=2)+'\n').encode('utf-8'))
 def inputs():
     cases=[]
     def add(name,a,b,skip=False): cases.append(dict(name=name,left=a,right=b,skip_js=skip))

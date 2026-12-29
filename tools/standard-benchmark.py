@@ -31,7 +31,7 @@ TASK_ENGINES = {
 
 def dump(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=True, indent=2) + "\n")
+    path.write_bytes((json.dumps(value, ensure_ascii=True, indent=2) + "\n").encode("utf-8"))
 
 
 def sha256(path):
