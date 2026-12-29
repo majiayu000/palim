@@ -93,22 +93,45 @@ label describes this isolated Palim build, not every downstream dependency graph
 
 ## Reproduction
 
+The source baseline above identifies the library and timing runner. Its direct
+child [2c416bf](https://github.com/majiayu000/palim/commit/2c416bfb06580f1f98854561552c4e3e887b07c1)
+also includes the fixture generator and expanded history example; the library,
+Cargo manifest, lockfile and timing runner are identical across those commits.
+Run this from a clone containing that commit. The subshell stops on build errors
+so a failed exact build cannot relabel the ordinary executable as exact.
+
 ```sh
-python3 tools/history-fixtures.py /tmp/palim-history-workloads
-CARGO_BUILD_JOBS=2 cargo +1.95.0 build --release --example fixture_runner --locked
-cp target/release/examples/fixture_runner /tmp/palim-ordinary
-CARGO_BUILD_JOBS=2 cargo +1.95.0 build --release --example fixture_runner --features exact-numbers --locked
-cp target/release/examples/fixture_runner /tmp/palim-exact
-/usr/bin/time -l /tmp/palim-ordinary benchmark /tmp/palim-history-workloads/id-history-2000.json
-/usr/bin/time -l /tmp/palim-exact benchmark /tmp/palim-history-workloads/id-history-2000.json
-/usr/bin/time -l /tmp/palim-ordinary benchmark /tmp/palim-history-workloads/helixflow-schema-2000.json
-/usr/bin/time -l /tmp/palim-exact benchmark /tmp/palim-history-workloads/helixflow-schema-2000.json
-cargo +1.95.0 run --example id_list_history --locked
-cargo +1.95.0 run --example id_list_history --features exact-numbers --locked
+(
+  set -eu
+  replay=$(mktemp -d)
+  git archive --format=tar --output="$replay/source.tar" 2c416bfb06580f1f98854561552c4e3e887b07c1
+  tar -xf "$replay/source.tar" -C "$replay"
+  cd "$replay"
+  export CARGO_TARGET_DIR="$replay/target"
+  python3 tools/history-fixtures.py "$replay/workloads"
+  CARGO_BUILD_JOBS=2 cargo +1.95.0 build --release --example fixture_runner --locked
+  cp target/release/examples/fixture_runner "$replay/ordinary"
+  CARGO_BUILD_JOBS=2 cargo +1.95.0 build --release --example fixture_runner --features exact-numbers --locked
+  cp target/release/examples/fixture_runner "$replay/exact"
+  case $(uname -s) in
+    Darwin) rss=-l ;;
+    Linux) rss=-v ;;
+    *) printf '%s\n' 'This RSS recipe requires macOS or Linux.' >&2; exit 1 ;;
+  esac
+  for fixture in id-history-2000 helixflow-schema-2000; do
+    for mode in ordinary exact exact ordinary ordinary exact; do
+      printf '%s %s\n' "$fixture" "$mode" >&2
+      /usr/bin/time "$rss" "$replay/$mode" benchmark "$replay/workloads/$fixture.json"
+    done
+  done
+  cargo +1.95.0 run --example id_list_history --locked
+  cargo +1.95.0 run --example id_list_history --features exact-numbers --locked
+)
 ```
 
-Repeat each measurement three times, alternating mode order. On Linux use
-`/usr/bin/time -v` and convert RSS from KiB. Fixture file SHA-256 checksums:
+The six invocations per fixture follow the recorded order (ordinary/exact,
+exact/ordinary, ordinary/exact). Linux reports maximum RSS in KiB; multiply by
+1,024 to compare with the published bytes. Fixture file SHA-256 checksums:
 
 - ID history: `13f4256bb3a6fa1652bb76c35cf4409e4724157a6e9e2fc07919cfb6096ac2e8`.
 - Workflow shape: `07ce4310ea5d2c56b323c72f3f474d3f9bccc6a3b92bbeb61817e780c9e546f6`.
