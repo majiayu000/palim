@@ -186,6 +186,12 @@ fn compose<'a>(first: &Value, second: &'a Value, path: &mut Vec<&'a str>) -> Res
     if next.is_empty() {
         return Ok(first.clone());
     }
+    // An empty first object performs the same object coercion as next,
+    // so the second object patch is already the composition. Clone its
+    // map directly instead of rebuilding and looking up every member.
+    if previous.is_empty() {
+        return Ok(second.clone());
+    }
     // Reserve existing keys in their original order, but do not copy a
     // value that the second patch will replace or recursively compose.
     let mut combined: Map<String, Value> = previous
