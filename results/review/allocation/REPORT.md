@@ -77,9 +77,13 @@ For decimals the original key builds owned concatenated mantissa digits, which p
 
 ## Reproduction and evidence limits
 
-- BEFORE executable: `baseline-binary`; `allocation-results-baseline-replay.json` reproduces `allocation-results.json` allocation counters exactly. Its SHA and retained harness SHA are in `manifest.json`. Run it while the three production fixture hashes match `inputs_sha256`.
-- AFTER executable: `target/release/jsondiffpatch-allocation-exploration`; `cargo run --release` depends only on `frozen-crate` for the library and fixture paths. Raw output: `allocation-results-after.json`.
-- `comparison.json` contains all 113 median before/after phase rows. `manifest.json` hashes raw artifacts, fixture inputs and binaries. `snapshot.json` hashes every copied source/input file; originals were identical before and after copying.
-- Exact source hashes for the first build were not captured before compilation. `environment.json` observes post-run source, seven files already had newer mtimes. The retained BEFORE binary is reproducible, but that observation must not be called its exact compiled-source fingerprint.
+- In a source checkout, [the original measurements](allocation-results.json), [the after measurements](allocation-results-after.json), and [the 113-row comparison](comparison.json) are available for inspection. The [manifest](manifest.json) records their SHA-256 hashes. From this directory, check the comparison without installing Rust:
+
+  ```sh
+  python3 -c 'from pathlib import Path; import hashlib, json, sys; p = Path("comparison.json"); expected = json.loads(Path("manifest.json").read_bytes())["artifacts_sha256"][p.name]; sys.exit(0 if hashlib.sha256(p.read_bytes()).hexdigest() == expected else "comparison.json checksum mismatch")'
+  ```
+
+- The original run used `baseline-binary` and `target/release/jsondiffpatch-allocation-exploration` in a separate benchmark workspace. Neither binary, its `frozen-crate` directory, nor `allocation-results-baseline-replay.json` is included here. The checkout can verify the archived data but cannot rerun those exact binaries by itself.
+- Exact source hashes for the first build were not captured before compilation. [environment.json](environment.json) records post-run source observations; seven files already had newer mtimes. The historical BEFORE replay verified the retained binary then, not its exact compiled-source fingerprint.
 - The AFTER snapshot is exact for this exploration and may differ from the final crate, especially numbers.rs. Numbers source identity is not evidence that later numeric changes or production checks passed.
 - All requests reported here concern allocation. Neither CPU speedup, peak RSS nor real downstream adoption was measured. No full production test/benchmark gate was run by this agent.
