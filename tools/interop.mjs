@@ -11,7 +11,29 @@ const dp = create({ objectHash: v => v?.id === undefined ? undefined : JSON.stri
 const clone = structuredClone;
 let seed = 20260930;
 const rand = n => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed % n; };
-const cases = JSON.parse(fs.readFileSync(path('tests/fixtures/correctness.json')));
+// Node 20 lacks JSON.parse reviver source text. Inspect validated JSON tokens
+// before JSON.stringify rewrites a fixture for the native runner.
+function decimalKey(token) {
+  const [, sign, whole, fraction = '', exponent = '0'] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(token);
+  const digits = (whole + fraction).replace(/^0+/, '');
+  if (!digits) return sign + '0';
+  const coefficient = digits.replace(/0+$/, '');
+  return sign + coefficient + 'e' + (Number(exponent) - fraction.length + (digits.length - coefficient.length));
+}
+function readCases(raw) {
+  const cases = JSON.parse(raw);
+  for (const [, token] of raw.matchAll(/"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g)) {
+    if (!token) continue; // Opaque JSON string, which may itself contain numbers.
+    const value = Number(token);
+    const wire = String(value);
+    if (!Number.isFinite(value) || (wire !== token && decimalKey(wire) !== decimalKey(token))) {
+      throw new Error('interop fixture number changes in JavaScript transport: ' + token.slice(0, 80));
+    }
+  }
+  return cases;
+}
+const cases = readCases(fs.readFileSync(path('tests/fixtures/correctness.json'), 'utf8'));
 for (let i=0;i<600;i++) {
   const a = Array.from({length:rand(50)}, (_,id)=>({id: id%13,v:rand(100), nested:{flag:rand(2)===1}}));
   const b = clone(a).filter(()=>rand(5)!==0);
