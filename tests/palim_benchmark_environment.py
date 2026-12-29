@@ -3,12 +3,13 @@ import contextlib
 import io
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import benchmark
@@ -20,6 +21,26 @@ SPEC.loader.exec_module(standard)
 
 
 class BenchmarkEnvironment(unittest.TestCase):
+    def test_windows_timeouts_kill_and_reap_the_direct_runner(self):
+        fixture = Path("tiny.json")
+        for driver, budget in ((benchmark, 60), (standard, 180)):
+            with (self.subTest(driver=driver.__name__), patch.object(os, "name", "nt"),
+                  patch("shutil.which", return_value="time.exe"),
+                  patch.object(os, "killpg", side_effect=AssertionError("POSIX only"), create=True),
+                  patch.object(subprocess, "Popen") as spawn):
+                proc = spawn.return_value
+                proc.communicate.side_effect = [subprocess.TimeoutExpired("runner", budget), ("", "")]
+                if driver is benchmark:
+                    self.assertEqual(driver.run(["runner"]), {"ok": False, "error": "60 second timeout"})
+                else:
+                    row = driver.run("plain", fixture, "pipeline", True)
+                    self.assertEqual(row["status"], "skipped-resource-budget")
+                    self.assertIs(row["measured"], False)
+                    self.assertEqual(row["timeout_seconds"], budget)
+                self.assertNotEqual(spawn.call_args.args[0][0], "time.exe")
+                proc.kill.assert_called_once_with()
+                self.assertEqual(proc.communicate.call_args_list, [call(timeout=budget), call()])
+
     def complete_run(self, system, brand=None, *, runner_ok=True):
         case = {"name": "synthetic", "left": 1, "right": 2, "skip_js": False}
         commands = []
