@@ -35,13 +35,16 @@ ordinary parsing can round or reject numbers before Palim sees them.
 ```rust
 use palim::{DiffPatcher, patch, unpatch};
 use serde_json::json;
-let engine = DiffPatcher::by_key("id");
-let before = json!([{ "id": 1, "score": 10 }, { "id": 2, "score": 20 }]);
-let after = json!([{ "id": 2, "score": 21 }, { "id": 1, "score": 10 }]);
-let delta = engine.diff(&before, &after)?.ok_or("expected a change")?;
-assert_eq!(patch(&before, &delta)?, after);
-assert_eq!(unpatch(&after, &delta)?, before);
-# Ok::<(), Box<dyn std::error::Error>>(())
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let engine = DiffPatcher::by_key("id");
+    let before = json!([{ "id": 1, "score": 10 }, { "id": 2, "score": 20 }]);
+    let after = json!([{ "id": 2, "score": 21 }, { "id": 1, "score": 10 }]);
+    let delta = engine.diff(&before, &after)?.ok_or("expected a change")?;
+    assert_eq!(patch(&before, &delta)?, after);
+    assert_eq!(unpatch(&after, &delta)?, before);
+    Ok(())
+}
 ```
 
 `diff` returns `None` when nothing changes. Serialize a complete `Delta` with
