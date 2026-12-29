@@ -122,6 +122,10 @@ fn parse_coord(coord: &str, path: &str) -> Result<(usize, usize), Error> {
     let (start, count) = coord
         .split_once(',')
         .map_or((coord, None), |(s, c)| (s, Some(c)));
+    // Rust accepts a leading plus on unsigned integers; DMP headers do not.
+    if start.starts_with('+') || count.is_some_and(|s| s.starts_with('+')) {
+        return Err(Error::new(path, "invalid text patch coordinate"));
+    }
     let start = start
         .parse::<usize>()
         .map_err(|_| Error::new(path, "invalid text patch coordinate"))?;
