@@ -64,6 +64,13 @@ fn number_key_text(text: &str) -> NumberKey<'_> {
         None => (unsigned, None),
     };
     let (digits, fractional_digits) = match mantissa.split_once('.') {
+        // The leading zero before the decimal point contributes no significant
+        // digits. If the fractional side is entirely zero, the integer side
+        // already has the same value with no decimal offset.
+        Some(("0", fraction)) => (Cow::Borrowed(fraction), fraction.len()),
+        Some((whole, fraction)) if fraction.as_bytes().iter().all(|&digit| digit == b'0') => {
+            (Cow::Borrowed(whole), 0)
+        }
         Some((whole, fraction)) => (Cow::Owned(format!("{whole}{fraction}")), fraction.len()),
         None => (Cow::Borrowed(mantissa), 0),
     };
