@@ -31,7 +31,7 @@ a product CLI and language bindings are outside this JSON library.
 - Complete deltas, serialization, strict application, inverse deltas and undo.
 - Multi-hunk Unicode text diffs with diff-match-patch text encoding and UTF-16 coordinates.
 - Opt-in fuzzy text application with displacement and error bounds.
-- Explicit `ForwardDelta` for omitting old values when undo is unnecessary.
+- Convert complete deltas to `ForwardDelta` to omit old replacement/deletion slots.
 - RFC 6902 export with correctly escaped pointers; standard add/remove/replace/move/copy/test application.
 - Optimized standard diff with cross-path move/copy, byte-based subtree replacement,
   old-value tests and baseline-dependent inversion of all six operations.
@@ -226,10 +226,15 @@ Array indices must be canonical nonnegative decimal integers. Moves use original
 source positions and final target positions; they are converted to sequential
 positions when exporting JSON Patch. JSON Patch text edits become replace operations.
 
-Keep complete old values for undo. `ForwardDelta` explicitly discards old
-replacement/deletion values and has no reverse API. The wire protocol cannot
-distinguish a real old value of 0 from an omitted-value placeholder: decode
-forward-only wire data as `ForwardDelta`, never as `Delta`.
+Keep complete old values for undo. `Delta::to_forward_only()` replaces the old
+slots in replacement and deletion tuples with `0`. Deserializing as `ForwardDelta`
+(or calling `ForwardDelta::from_value`) preserves the supplied values instead.
+For example, importing `{"color":["blue","green"]}` as `ForwardDelta` and
+serializing it again still yields `{"color":["blue","green"]}`; converting the
+same complete `Delta` with `to_forward_only()` yields `{"color":[0,"green"]}`.
+Neither route redacts text hunks or values included in moves. `ForwardDelta` has
+no reverse API. The wire protocol cannot distinguish a real old value of `0`
+from a placeholder: decode forward-only data as `ForwardDelta`, never as `Delta`.
 
 ## Error and interoperability contract
 
