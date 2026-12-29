@@ -12,7 +12,8 @@ cases = ["small-config-edit", "disjoint-2000", "rotate-2000", "reverse-2000", "d
 binaries = {"published-0.1.0": baseline_binary, "candidate": candidate_binary}
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
-assert sha(baseline_binary) != sha(candidate_binary), "benchmark binaries must differ"
+if sha(baseline_binary) == sha(candidate_binary):
+    raise RuntimeError("benchmark binaries must differ")
 scratch = tempfile.TemporaryDirectory(prefix="palim-performance-fixtures-")
 fixture_paths = {case: fixture_dir / (case + ".json") for case in cases[:5]}
 for case, target in [("prepend-2000", [-1] + list(range(2000))), ("unchanged-2000", list(range(2000)))]:
@@ -52,7 +53,8 @@ for repeat in range(3):
                 command=[str(binaries[version]), engine, str(fixture_paths[case])]
                 result=subprocess.run(command, cwd=candidate, capture_output=True, text=True, timeout=180, check=True)
                 record=json.loads(result.stdout)
-                assert record["ok"] and record["measured"]
+                if record.get("ok") is not True or record.get("measured") is not True:
+                    raise RuntimeError(f"{version}/{case}/{engine} repeat {repeat+1}: not verified and measured")
                 record.update(version=version, repeat=repeat+1)
                 records.append(record)
 summary=[]
@@ -62,7 +64,8 @@ for case in cases:
         for version in binaries:
             selected=[r for r in records if r["name"]==case and r["engine"]==engine and r["version"]==version]
             row[version]={"median_ms":statistics.median(r["pipeline_ms"] for r in selected),"process_medians_ms":[r["pipeline_ms"] for r in selected],"patch_bytes":selected[0]["patch_bytes"],"operations":selected[0]["operations"],"operation_counts":selected[0]["operation_counts"]}
-            assert len({(r["patch_bytes"],r["operations"]) for r in selected})==1
+            if len({(r["patch_bytes"],r["operations"]) for r in selected}) != 1:
+                raise RuntimeError(f"{version}/{case}/{engine}: inconsistent repeated output")
         row["speedup"]=row["published-0.1.0"]["median_ms"]/row["candidate"]["median_ms"]
         summary.append(row)
 (out / "summary.json").write_text(json.dumps({"records":records,"comparison":summary}, indent=2)+"\n")
