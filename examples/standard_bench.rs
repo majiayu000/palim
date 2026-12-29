@@ -123,8 +123,9 @@ fn main() -> Result<()> {
             Some(delta) => delta.to_json_patch(left)?,
             None => Patch::default(),
         }
-    } else if task != "pipeline" && fixture.get("patch").is_some() {
-        serde_json::from_value(fixture["patch"].clone())?
+    } else if matches!(task, "apply" | "inverse") {
+        let supplied = fixture.get("patch").ok_or("fixture has no supplied patch")?;
+        serde_json::from_value(supplied.clone())?
     } else {
         generate(engine, &dp, left, right)?
     };
