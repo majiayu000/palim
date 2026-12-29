@@ -162,7 +162,10 @@ fn exact_fuzzy_match(
         .partition_point(|p| (*p as i128) < expected)
         .clamp(first, last);
     let wanted: String = old.iter().collect();
-    let left: String = source[first..middle.saturating_add(old.len()).min(source.len())]
+    // Keep the candidate at middle on the right. If the expected UTF-16
+    // offset bisects a scalar, including middle on the left can mask an
+    // equally close earlier occurrence (including an overlapping one).
+    let left: String = source[first..middle.saturating_add(old.len() - 1).min(source.len())]
         .iter()
         .collect();
     let right: String = source[middle..last.saturating_add(old.len()).min(source.len())]
