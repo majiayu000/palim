@@ -30,6 +30,10 @@ percent-encoding = "2.3"
 proptest = "1.9"
 criterion = "0.7"
 
+[[example]]
+name = "fixture_runner"
+test = true
+
 [[bench]]
 name = "core"
 harness = false
