@@ -57,18 +57,34 @@ pub(crate) fn is_array(map: &Map<String, Value>) -> bool {
     map.get("_t").and_then(Value::as_str) == Some("a")
 }
 
+// With arbitrary_precision, constructing a numeric Value allocates a string.
+// Borrow the fixed wire markers instead, retaining Value's exact equality
+// semantics (including its distinction between numeric spellings).
+#[cfg(feature = "exact-numbers")]
+fn is_marker(value: &Value, marker: usize) -> bool {
+    use std::sync::LazyLock;
+    static MARKERS: LazyLock<[Value; 4]> =
+        LazyLock::new(|| [json!(0), json!(1), json!(2), json!(3)]);
+    value == &MARKERS[marker]
+}
+
+#[cfg(not(feature = "exact-numbers"))]
+fn is_marker(value: &Value, marker: usize) -> bool {
+    value == &json!(marker)
+}
+
 // These leaf tuples are valid without any path-dependent validation.
 fn simple_leaf(fields: &[Value]) -> bool {
     match fields {
         [_] | [_, _] => true,
-        [_, zero, marker] => zero == &json!(0) && marker == &json!(0),
+        [_, zero, marker] => is_marker(zero, 0) && is_marker(marker, 0),
         _ => false,
     }
 }
 
 fn validate_complex_leaf(fields: &[Value], path: &str) -> Result<(), Error> {
     match fields {
-        [Value::String(patch), zero, marker] if zero == &json!(0) && marker == &json!(2) => {
+        [Value::String(patch), zero, marker] if is_marker(zero, 0) && is_marker(marker, 2) => {
             text::parse(patch, path).map(|_| ())
         }
         _ => Err(Error::new(path, "invalid leaf delta")),
@@ -97,8 +113,8 @@ pub(crate) fn validate(value: &Value, path: &str, depth: usize) -> Result<(), Er
                 if let Some(old) = key.strip_prefix('_') {
                     index(old, "").map_err(at_index)?;
                     match child.as_array().map(Vec::as_slice) {
-                        Some([_, zero, marker]) if zero == &json!(0) && marker == &json!(0) => {}
-                        Some([_, to, marker]) if marker == &json!(3) => {
+                        Some([_, zero, marker]) if is_marker(zero, 0) && is_marker(marker, 0) => {}
+                        Some([_, to, marker]) if is_marker(marker, 3) => {
                             let to = target(to, "").map_err(at_index)?;
                             if !destinations.insert(to) {
                                 return Err(Error::new(
@@ -127,7 +143,7 @@ pub(crate) fn validate(value: &Value, path: &str, depth: usize) -> Result<(), Er
                                     "duplicate insertion destination",
                                 ));
                             }
-                        } else if fields.len() == 3 && fields[2] == json!(0) {
+                        } else if fields.len() == 3 && is_marker(&fields[2], 0) {
                             return Err(Error::new(
                                 &pointer(path, key),
                                 "array deletion requires an original index",
