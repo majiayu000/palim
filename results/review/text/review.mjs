@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { create } from '/Users/apple/Desktop/code/AI/tool/secrets/jsondiffpatch-rs/tools/node_modules/jsondiffpatch/lib/with-text-diffs.js';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 let seed = 20261001;
 const rand = n => { seed=(Math.imul(seed,1664525)+1013904223)>>>0; return seed%n; };
 const words = ['😀🐱🦀中', 'éβ𝄞', '%/+?#', '\0\t', 'ASCII repeated text'];
@@ -29,6 +30,8 @@ if (process.argv[2]==='generate') {
   fs.writeFileSync(inputPath,JSON.stringify(cases));
   console.log(`generated ${cases.length} fixed-seed long mixed edit cases`);
 } else {
+  const fromTools = createRequire(new URL('../../../tools/package.json', import.meta.url));
+  const { create } = await import(pathToFileURL(fromTools.resolve('jsondiffpatch/with-text-diffs')).href);
   const cases=JSON.parse(fs.readFileSync(inputPath));
   const results=JSON.parse(fs.readFileSync('/tmp/text-review-output.json'));
   const dp=create({textDiff:{minLength:1}});
