@@ -37,7 +37,8 @@ def synthetic_driver(kind, root):
         if command == "git":
             return subprocess.CompletedProcess(args, 0, "mock commit", "")
         if command == "cargo":
-            binary = Path(cwd) / "target/release/palim-performance-fixes-probe"
+            target = args[args.index("--target-dir") + 1] if "--target-dir" in args else os.environ["CARGO_TARGET_DIR"]
+            binary = Path(cwd) / target / "release/palim-performance-fixes-probe"
             binary.parent.mkdir(parents=True, exist_ok=True)
             binary.write_text("mock binary")
             return subprocess.CompletedProcess(args, 0, "", "")
@@ -80,8 +81,11 @@ def synthetic_driver(kind, root):
                                 cwd=cwd, **kwargs)
         return subprocess.CompletedProcess(args, 0, json.dumps(row), "")
 
-    with patch("platform.platform", return_value="synthetic"), patch.object(subprocess, "run", side_effect=run), patch.object(
-        sys, "argv", [str(DRIVER), str(baseline), str(candidate), str(out)]
+    with (
+        patch.dict(os.environ, {"CARGO_TARGET_DIR": str(root / "shared-target")}),
+        patch("platform.platform", return_value="synthetic"),
+        patch.object(subprocess, "run", side_effect=run),
+        patch.object(sys, "argv", [str(DRIVER), str(baseline), str(candidate), str(out)]),
     ):
         runpy.run_path(str(DRIVER), run_name="__main__")
 
