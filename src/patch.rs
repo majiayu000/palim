@@ -50,42 +50,54 @@ fn apply_borrowed(
         }
     }
     if let (Value::Object(source), Value::Object(edits)) = (left, change) {
-        if !delta::is_array(edits)
-            && edits
-                .values()
-                .any(|edit| match edit.as_array().map(Vec::as_slice) {
-                    Some([_, _]) => true,
-                    Some([_, zero, marker]) => zero == &json!(0) && marker == &json!(0),
-                    _ => false,
-                })
-        {
-            // Keep every original key slot until its edit is processed, just
-            // as owned application does. Borrow changed values so a discarded
-            // member's old payload never needs an owned copy.
-            let mut result: Map<String, Value> = source
-                .iter()
-                .map(|(key, value)| {
-                    let value = if edits.contains_key(key) {
-                        Value::Null
-                    } else {
-                        value.clone()
-                    };
-                    (key.clone(), value)
-                })
-                .collect();
-            for (key, edit) in edits {
-                let stored_key = result.remove_entry(key).map(|(key, _)| key);
-                if let Some(value) =
-                    apply_node(source.get(key), edit, &pointer("", key), strict, fuzzy)?
-                {
-                    result.insert(stored_key.unwrap_or_else(|| key.clone()), value);
-                }
-            }
-            return Ok(Value::Object(result));
+        if borrows_discarded_members(edits) {
+            return object_borrowed(source, edits, "", strict, fuzzy).map(Value::Object);
         }
     }
     apply_checked(left.clone(), change, strict, fuzzy)
 }
+fn borrows_discarded_members(edits: &Map<String, Value>) -> bool {
+    !delta::is_array(edits)
+        && edits
+            .values()
+            .any(|edit| match edit.as_array().map(Vec::as_slice) {
+                Some([_, _]) => true,
+                Some([_, zero, marker]) => zero == &json!(0) && marker == &json!(0),
+                _ => false,
+            })
+}
+
+fn object_borrowed(
+    source: &Map<String, Value>,
+    edits: &Map<String, Value>,
+    path: &str,
+    strict: bool,
+    fuzzy: Option<&crate::TextPatchOptions>,
+) -> Result<Map<String, Value>, Error> {
+    // Keep every original key slot until its edit is processed, just as
+    // owned application does. Borrow changed values so discarded payloads
+    // need no owned copy. This also applies to nested object edits.
+    let mut result: Map<String, Value> = source
+        .iter()
+        .map(|(key, value)| {
+            let value = if edits.contains_key(key) {
+                Value::Null
+            } else {
+                value.clone()
+            };
+            (key.clone(), value)
+        })
+        .collect();
+    for (key, edit) in edits {
+        let stored_key = result.remove_entry(key).map(|(key, _)| key);
+        if let Some(value) = apply_node(source.get(key), edit, &pointer(path, key), strict, fuzzy)?
+        {
+            result.insert(stored_key.unwrap_or_else(|| key.clone()), value);
+        }
+    }
+    Ok(result)
+}
+
 fn apply_checked(
     left: Value,
     change: &Value,
@@ -131,6 +143,12 @@ fn apply_node(
         if delta::is_array(edits) {
             return array_borrowed(source, edits, path, strict, fuzzy)
                 .map(|values| Some(Value::Array(values)));
+        }
+    }
+    if let (Some(Value::Object(source)), Value::Object(edits)) = (left, change) {
+        if borrows_discarded_members(edits) {
+            return object_borrowed(source, edits, path, strict, fuzzy)
+                .map(|values| Some(Value::Object(values)));
         }
     }
     apply_node_owned(left.cloned(), change, path, strict, fuzzy)
