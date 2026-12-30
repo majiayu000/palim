@@ -7,6 +7,7 @@ This does not validate node catalog entries or reproduce production histories.
 """
 import copy
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -57,5 +58,16 @@ for path, payload in fixtures.items():
             raise SystemExit(f"refusing to overwrite different fixture: {path}")
 
 for path, payload in pending:
-    with path.open("xb") as target:
-        target.write(payload)
+    created = None
+    try:
+        with path.open("xb") as target:
+            created = os.fstat(target.fileno())
+            target.write(payload)
+    except OSError:
+        # A truncated file would block every retry. Preserve any replacement.
+        try:
+            if created is not None and os.path.samestat(created, path.lstat()):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
