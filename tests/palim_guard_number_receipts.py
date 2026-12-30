@@ -3,6 +3,7 @@ import contextlib
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -11,7 +12,7 @@ from unittest.mock import patch
 RUNNER = Path(__file__).resolve().parents[1] / "results/guard-and-number-20261006/run.py"
 
 
-def exercise(source, optimize, fault=None):
+def exercise(source, optimize, fault=None, shared_target=False):
     payload = b"synthetic"
     digest = sha256(payload).hexdigest()
     names = ("small-config-edit", "add-wide-100", "disjoint-2000")
@@ -33,7 +34,21 @@ def exercise(source, optimize, fault=None):
 
     writes = {}
     counts = {}
+    built = {}
+
+    def build(cmd, **_):
+        project = Path(cmd[cmd.index("--manifest-path") + 1]).parent
+        target = (Path(cmd[cmd.index("--target-dir") + 1]) if "--target-dir" in cmd
+                  else Path(os.environ.get("CARGO_TARGET_DIR", project / "target")))
+        for name in ("allocation", "palim-scale-competitor-probe"):
+            built[str(target / "release" / name)] = project
+        return SimpleNamespace(returncode=0)
+
     def probe(cmd, **_):
+        if shared_target:
+            executable = Path(cmd[0])
+            if built.get(str(executable)) != executable.parents[2]:
+                raise FileNotFoundError(f"no matching project artifact: {executable}")
         if str(cmd[0]).endswith("allocation"):
             return json.dumps({
                 "wire": "ok",
@@ -69,7 +84,9 @@ def exercise(source, optimize, fault=None):
         mock("pathlib.Path.write_bytes")
         mock("pathlib.Path.write_text", autospec=True,
              side_effect=lambda path, value: writes.__setitem__(path.name, value))
-        mock("subprocess.run", return_value=SimpleNamespace(returncode=0))
+        if shared_target:
+            stack.enter_context(patch.dict(os.environ, {"CARGO_TARGET_DIR": "/virtual/shared"}))
+        mock("subprocess.run", side_effect=build)
         mock("subprocess.check_output", side_effect=probe)
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
         failure = None
@@ -90,6 +107,13 @@ class GuardNumberReceipts(unittest.TestCase):
                     failure, receipt = exercise(source, optimize, fault)
                     self.assertEqual(failure, "RuntimeError")
                     self.assertIsNone(receipt)
+
+    def test_shared_cargo_target_keeps_baseline_and_final_artifacts_separate(self):
+        source = RUNNER.read_text(encoding="utf-8")
+        failure, receipt = exercise(source, 0, shared_target=True)
+        self.assertIsNone(failure)
+        self.assertEqual(receipt["timing_processes"], 18)
+        self.assertEqual(receipt["allocation_probes"], 3)
 
     def test_valid_quick_replay_counts_and_receipt_are_unchanged(self):
         source = RUNNER.read_text(encoding="utf-8")
