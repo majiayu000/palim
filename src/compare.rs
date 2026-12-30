@@ -442,9 +442,17 @@ impl Context<'_> {
         for (j, old) in pairs.into_iter().enumerate() {
             if let Some(i) = old {
                 used_left[i] = true;
-                // A same-index match has no source coordinate remapping.
-                // Reuse the ordinary child traversal to defer unused leaf paths.
-                if i == j {
+                // A same-index match needs no source coordinate remapping.
+                // An unordered pair of scalars also cannot report nested moves
+                // or removals, and both values are present. Use child traversal
+                // to avoid constructing unused source and target pointers.
+                if i == j
+                    || (unordered
+                        && !a[i].is_array()
+                        && !a[i].is_object()
+                        && !b[j].is_array()
+                        && !b[j].is_object())
+                {
                     equal &= self.node_child(path, j, Some(&a[i]), Some(&b[j]), record)?;
                 } else {
                     let target_path = pointer(path, j);
