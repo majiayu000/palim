@@ -34,15 +34,24 @@ if (process.argv[2]==='generate') {
   const { create } = await import(pathToFileURL(fromTools.resolve('jsondiffpatch/with-text-diffs')).href);
   const cases=JSON.parse(fs.readFileSync(inputPath));
   const results=JSON.parse(fs.readFileSync('/tmp/text-review-output.json'));
+  if (!Array.isArray(cases) || !Array.isArray(results) || !cases.length || results.length!==cases.length)
+    throw Error('text review requires one result per case and at least one case');
   const dp=create({textDiff:{minLength:1}});
+  const header=/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@$/gm;
   let hunks=0;
   for(let i=0;i<cases.length;i++) {
     const c=cases[i], r=results[i];
+    if (r?.name!==c.name) throw Error(`text result does not match ${c.name}`);
+    for (const [side, delta] of [['forward',r.delta],['reverse',r.inverse]]) {
+      if (!Array.isArray(delta) || delta.length!==3 || typeof delta[0]!=='string' ||
+          delta[1]!==0 || delta[2]!==2 || delta[0].matchAll(header).next().done)
+        throw Error(`expected a text hunk for ${side} ${c.name}`);
+    }
     if(dp.patch(c.left, structuredClone(r.delta))!==c.right) throw Error(`JS forward ${c.name}`);
     if(dp.patch(c.right, structuredClone(r.inverse))!==c.left) throw Error(`JS reverse ${c.name}`);
     const wire=r.delta[0];
     let previousEnd=0;
-    for(const match of wire.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@$/gm)) {
+    for(const match of wire.matchAll(header)) {
       const length=match[4]===undefined?1:Number(match[4]);
       const start=Number(match[3])-(length===0?0:1);
       if(start<previousEnd) throw Error(`crossed generated target hunks ${c.name}`);
