@@ -156,3 +156,91 @@ fn borrowed_array_validation_and_target_mapping_match_owned() {
         );
     }
 }
+
+#[test]
+fn borrowed_array_insertions_do_not_clone_discarded_payloads() {
+    let source = json!([
+        "a".repeat(SIZE),
+        {"a/~": "kept"},
+        "b".repeat(SIZE),
+        9
+    ]);
+    let delta = Delta::from_value(json!({
+        "_t": "a", "_0": [source[0],0,0], "0": [true],
+        "2": [source[2], 7], "4": ["new"]
+    }))
+    .unwrap();
+    let expected = json!([true, source[1], 7, 9, "new"]);
+    let forward = delta.to_forward_only();
+    let options = TextPatchOptions::default();
+    let modes = [
+        track(|| patch(&source, &delta)),
+        track(|| patch_fuzzy(&source, &delta, &options)),
+        track(|| forward.patch(&source)),
+    ];
+    let counts = modes.each_ref().map(|(_, count)| *count);
+    for (result, (requests, bytes)) in modes {
+        assert_eq!(result.unwrap(), expected);
+        eprintln!("mixed insertion large allocations {requests}, bytes {bytes}");
+    }
+    assert_eq!(patch_owned(source.clone(), &delta).unwrap(), expected);
+    assert_eq!(palim::unpatch(&expected, &delta).unwrap(), source);
+    assert_eq!(counts, [(0, 0); 3]);
+}
+
+#[test]
+fn borrowed_array_insertion_controls_match_owned() {
+    let mut checked = 0;
+    for len in 0..=5 {
+        let source = Value::Array((0..len).map(|i| json!({"n": i})).collect());
+        for mask in 0..(1 << len) {
+            for position in 0..=len - (mask as u32).count_ones() as usize {
+                let mut edits = serde_json::Map::new();
+                edits.insert("_t".into(), json!("a"));
+                let mut expected = vec![];
+                for i in 0..len {
+                    if mask & (1 << i) != 0 {
+                        edits.insert(format!("_{i}"), json!([source[i], 0, 0]));
+                    } else {
+                        if expected.len() == position {
+                            edits.insert(position.to_string(), json!(["insertion"]));
+                            expected.push(json!("insertion"));
+                        }
+                        if i % 2 == 0 {
+                            edits.insert(expected.len().to_string(), json!({"n":[i,99]}));
+                            expected.push(json!({"n":99}));
+                        } else {
+                            expected.push(source[i].clone());
+                        }
+                    }
+                }
+                if expected.len() == position {
+                    edits.insert(position.to_string(), json!(["insertion"]));
+                    expected.push(json!("insertion"));
+                }
+                let delta = Delta::from_value(Value::Object(edits)).unwrap();
+                let actual = patch(&source, &delta).unwrap();
+                assert_eq!(actual, Value::Array(expected));
+                assert_eq!(
+                    actual.to_string(),
+                    patch_owned(source.clone(), &delta).unwrap().to_string()
+                );
+                assert_eq!(actual, delta.to_forward_only().patch(&source).unwrap());
+                assert_eq!(palim::unpatch(&actual, &delta).unwrap(), source);
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 192);
+    let source = json!([1, 2]);
+    for raw in [
+        json!({"_t":"a","_0":[9,0,0],"1":[true]}),
+        json!({"_t":"a","0":[true],"4":[false]}),
+        json!({"_t":"a","0":[true],"1":[9,4]}),
+    ] {
+        let delta = Delta::from_value(raw).unwrap();
+        let a = patch(&source, &delta).unwrap_err();
+        let b = patch_owned(source.clone(), &delta).unwrap_err();
+        assert_eq!((a.path, a.message), (b.path, b.message));
+    }
+}

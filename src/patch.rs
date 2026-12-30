@@ -261,21 +261,33 @@ fn array_borrowed(
 ) -> Result<Vec<Value>, Error> {
     let parts = delta::parts(change, path)?;
     let len = array_layout(source, &parts, path, strict)?;
-    if !parts.moves.is_empty() || !parts.additions.is_empty() {
+    if !parts.moves.is_empty() {
         return array_owned(source.to_vec(), parts, len, path, strict, fuzzy);
     }
-    // Original removals and target edits are already validated. Copy only
-    // surviving payloads and borrow replacements instead of cloning values
-    // that would immediately be discarded.
+    // Original removals, insertions and target edits are already validated.
+    // Copy only surviving and added payloads. Read from the original array
+    // lazily so insertions don't force a clone of a value we delete or replace.
     let mut result = Vec::with_capacity(len);
     let mut removals = parts.removals.keys().copied().peekable();
-    let mut changes = parts.changes.into_iter().peekable();
-    for (index, value) in source.iter().enumerate() {
+    let mut survivors = source.iter().enumerate().filter_map(|(index, value)| {
         if removals.peek() == Some(&index) {
             removals.next();
+            None
+        } else {
+            Some(value)
+        }
+    });
+    let mut additions = parts.additions.into_iter().peekable();
+    let mut changes = parts.changes.into_iter().peekable();
+    for target in 0..len {
+        if additions.peek().is_some_and(|(i, _)| *i == target) {
+            let (_, added) = additions.next().unwrap();
+            result.push(added.clone());
             continue;
         }
-        let target = result.len();
+        let value = survivors
+            .next()
+            .ok_or_else(|| Error::new(path, "array delta leaves an unfilled position"))?;
         let value = if changes.peek().is_some_and(|(i, _)| *i == target) {
             let (_, child) = changes.next().unwrap();
             let at = pointer(path, target);
@@ -285,6 +297,9 @@ fn array_borrowed(
             value.clone()
         };
         result.push(value);
+    }
+    if survivors.next().is_some() {
+        return Err(Error::new(path, "array delta leaves unconsumed values"));
     }
     Ok(result)
 }
