@@ -123,20 +123,26 @@ cargo bench --bench core --features exact-numbers --locked -- --noplot
 ```
 
 Optional JavaScript interoperability and comparison (requires Node 20+, Python 3
-and npm; Node 24.14.0 was tested):
+and npm; Node 24.14.0 was tested). Run from the checkout root. The comparison
+scripts read executables from `target/release/examples`, so build into that
+same directory and stop before measuring if a prerequisite fails:
 
 ```sh
-npm ci --prefix tools --ignore-scripts --no-audit --no-fund
-cargo build --release --example fixture_runner --locked
-# Prints a fresh results/interop-.../ directory to stderr; prior reports are preserved.
-node tools/interop.mjs
-# Prints a new results/native-benchmark-.../ directory for this run.
-python3 tools/benchmark.py
-cargo build --release --example standard_bench --features exact-numbers --locked
-python3 tools/standard-benchmark.py --task pipeline
-python3 tools/standard-benchmark.py --task export
-python3 tools/standard-benchmark.py --task apply
-python3 tools/standard-benchmark.py --task inverse
+(
+  set -e
+  export CARGO_TARGET_DIR="$PWD/target"
+  npm ci --prefix tools --ignore-scripts --no-audit --no-fund
+  cargo build --release --example fixture_runner --locked
+  # Prints a fresh results/interop-.../ directory to stderr; prior reports are preserved.
+  node tools/interop.mjs
+  # Prints a new results/native-benchmark-.../ directory for this run.
+  python3 tools/benchmark.py
+  cargo build --release --example standard_bench --features exact-numbers --locked
+  python3 tools/standard-benchmark.py --task pipeline
+  python3 tools/standard-benchmark.py --task export
+  python3 tools/standard-benchmark.py --task apply
+  python3 tools/standard-benchmark.py --task inverse
+)
 ```
 
 Structured fuzzing uses a separate developer workspace and requires nightly Rust:
