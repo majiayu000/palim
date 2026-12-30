@@ -584,12 +584,12 @@ impl Context<'_> {
             // comparison again. Hash collisions create candidates, never equality.
             let mut targets = HashMap::<u64, Vec<usize>>::new();
             for (j, value) in b.iter().enumerate() {
-                let hash = self.fingerprint(&pointer(path, j), value)?;
+                let hash = self.fingerprint_child(path, j, value)?;
                 targets.entry(hash).or_default().push(j);
             }
             let mut edges = vec![Vec::new(); a.len()];
             for (i, value) in a.iter().enumerate() {
-                let hash = self.fingerprint(&pointer(path, i), value)?;
+                let hash = self.fingerprint_child(path, i, value)?;
                 if let Some(candidates) = targets.get(&hash) {
                     for &j in candidates {
                         if self.node_child(path, j, Some(value), Some(&b[j]), false)? {
@@ -610,6 +610,26 @@ impl Context<'_> {
         }
         self.maximum_matching(path, &edges, b.len())
     }
+    // A scalar's fingerprint is path-independent; only failed work accounting
+    // needs its diagnostic pointer. Containers still carry the full parent path.
+    fn fingerprint_child(
+        &mut self,
+        parent: &str,
+        segment: impl std::fmt::Display,
+        value: &Value,
+    ) -> Result<u64, Error> {
+        if value.is_object() || value.is_array() {
+            return self.fingerprint(&pointer(parent, segment), value);
+        }
+        self.visit_child(parent, &segment)?;
+        if let Value::Number(number) = value {
+            self.spend_child(parent, segment, crate::numbers::number_text(number).len())?;
+        }
+        let mut hasher = DefaultHasher::new();
+        2_u8.hash(&mut hasher);
+        scalar_key(value).hash(&mut hasher);
+        Ok(hasher.finish())
+    }
     fn fingerprint(&mut self, path: &str, value: &Value) -> Result<u64, Error> {
         self.visit(path)?;
         let mut hasher = DefaultHasher::new();
@@ -617,14 +637,14 @@ impl Context<'_> {
             Value::Array(values) => {
                 0_u8.hash(&mut hasher);
                 if let [child] = values.as_slice() {
-                    [self.fingerprint(&pointer(path, 0), child)?]
+                    [self.fingerprint_child(path, 0, child)?]
                         .as_slice()
                         .hash(&mut hasher);
                     return Ok(hasher.finish());
                 }
                 let mut children = Vec::with_capacity(values.len());
                 for (i, value) in values.iter().enumerate() {
-                    children.push(self.fingerprint(&pointer(path, i), value)?);
+                    children.push(self.fingerprint_child(path, i, value)?);
                 }
                 children.sort_unstable();
                 children.hash(&mut hasher);
@@ -633,7 +653,7 @@ impl Context<'_> {
                 1_u8.hash(&mut hasher);
                 if values.len() == 1 {
                     if let Some((key, child)) = values.iter().next() {
-                        [(key, self.fingerprint(&pointer(path, key), child)?)]
+                        [(key, self.fingerprint_child(path, key, child)?)]
                             .as_slice()
                             .hash(&mut hasher);
                         return Ok(hasher.finish());
@@ -641,7 +661,7 @@ impl Context<'_> {
                 }
                 let mut children = Vec::with_capacity(values.len());
                 for (key, value) in values {
-                    children.push((key, self.fingerprint(&pointer(path, key), value)?));
+                    children.push((key, self.fingerprint_child(path, key, value)?));
                 }
                 children.sort_unstable_by(|a, b| a.0.cmp(b.0));
                 children.hash(&mut hasher);
