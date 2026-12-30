@@ -65,18 +65,17 @@ fn node_changed(
                 match b.get(key) {
                     Some(new) => {
                         matched_keys += 1;
-                        // Equal primitive fields need no path allocation. A node
-                        // filter still receives unchanged nodes in its usual order.
-                        if options.node_filter.is_none()
-                            && matches!(
-                                old,
-                                Value::Number(_) | Value::Bool(_) | Value::Null | Value::String(_)
-                            )
-                            && old == new
-                        {
-                            continue;
-                        }
-                        if let Some(child) = node(old, new, options, &pointer(path, key))? {
+                        // Equal fields need no path allocation. A node filter
+                        // still sees unchanged nodes in its usual order.
+                        let child = if options.node_filter.is_none() {
+                            if old == new {
+                                continue;
+                            }
+                            node_changed(old, new, options, &pointer(path, key))?
+                        } else {
+                            node(old, new, options, &pointer(path, key))?
+                        };
+                        if let Some(child) = child {
                             delta.insert(key.clone(), child);
                         }
                     }
