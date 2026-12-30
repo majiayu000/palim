@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 
 #[derive(Hash, PartialEq, Eq)]
 enum ScalarKey<'a> {
@@ -21,14 +21,14 @@ fn scalar_key(value: &Value) -> Option<ScalarKey<'_>> {
 #[derive(Default)]
 pub(super) struct ScalarCosts {
     strings: HashMap<String, usize>,
-    other: HashMap<ScalarKey<'static>, usize>,
+    other: HashMap<ScalarKey<'static>, Cell<usize>>,
 }
 
 impl ScalarCosts {
     pub(super) fn get(&self, value: &Value) -> Option<usize> {
         match value {
             Value::String(text) => self.strings.get(text.as_str()).copied(),
-            other => self.other.get(&scalar_key(other)?).copied(),
+            other => self.other.get(&scalar_key(other)?).map(Cell::get),
         }
     }
 
@@ -42,9 +42,11 @@ impl ScalarCosts {
                 self.strings.insert(text.clone(), prefix);
             }
         } else if let Some(key) = scalar_key(value) {
-            // Exact decimal keys can borrow their digits for lookup. Only
-            // construct an owned key when inserting or lowering its cost.
-            if self.other.get(&key).is_some_and(|cost| *cost <= prefix) {
+            // Borrowed decimal keys can look up the existing cost through a
+            // shared map reference. Cell lets us lower that cost in place
+            // without allocating another owned decimal coefficient.
+            if let Some(cost) = self.other.get(&key) {
+                cost.set(cost.get().min(prefix));
                 return;
             }
             let owned = match key {
@@ -52,7 +54,7 @@ impl ScalarCosts {
                 ScalarKey::Bool(value) => ScalarKey::Bool(value),
                 ScalarKey::Number(number) => ScalarKey::Number(number.into_owned()),
             };
-            self.other.insert(owned, prefix);
+            self.other.insert(owned, Cell::new(prefix));
         }
     }
 }
