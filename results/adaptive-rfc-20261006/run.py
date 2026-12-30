@@ -140,6 +140,15 @@ def record(work, label, case, mode, allocation=False):
     return result
 
 def measure(work, evidence, output):
+    # A measure-only replay can reuse a workdir changed since preparation.
+    # Check all inputs before running any probe or replacing prior output.
+    for name, expected in evidence['fixture_sha256'].items():
+        observed = hashlib.sha256()
+        with (work / 'fixtures' / name).open('rb') as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b''):
+                observed.update(chunk)
+        if observed.hexdigest() != expected:
+            raise ValueError(f'fixture digest mismatch: {name}')
     records, allocations, direct = [], [], []
     cases = [path.removesuffix('.json') for path in evidence['previous_evidence']['fixture_entries']]
     cases += ['shuffle-2000', 'shuffle-20000', 'shuffle-long-2000']
