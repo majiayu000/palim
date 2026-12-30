@@ -28,6 +28,23 @@ def replay_runner_source(source):
     return source.replace(probe, repr(brand))
 
 
+def verify_input_hashes(cross, matrix):
+    for relative, expected in matrix['environment']['hashes'].items():
+        path = cross / relative
+        if relative == 'run.py':
+            # Compare the frozen source, before adapting host/quick metadata.
+            payload = matrix['runner_source'].encode('utf-8')
+        elif path.is_file():
+            payload = path.read_bytes()
+        elif relative in ('go/probe', 'rust/target/release/palim-scale-competitor-probe'):
+            # Historical host binaries are normally absent until the local builds.
+            continue
+        else:
+            raise ValueError(f"missing frozen replay input: {relative}")
+        if hashlib.sha256(payload).hexdigest() != expected:
+            raise ValueError(f"frozen replay input differs from the recorded hash: {relative}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--quick', action='store_true', help='one process on small controls and shuffle prototypes')
@@ -36,7 +53,8 @@ def main():
     repo = report.parent.parent
     data = json.loads((report / 'measurements.json').read_text())
     evidence = repo / data['previous_evidence']['path']
-    assert hashlib.sha256(evidence.read_bytes()).hexdigest() == data['previous_evidence']['sha256']
+    if hashlib.sha256(evidence.read_bytes()).hexdigest() != data['previous_evidence']['sha256']:
+        raise ValueError("previous evidence archive differs from the recorded hash")
     root = Path(tempfile.mkdtemp(prefix='palim-ci-crosslang-'))
     cross = root / 'cross'
     cross.mkdir()
@@ -57,10 +75,7 @@ def main():
     matrix = data['cross_language']
     for name, content in matrix['extra_fixtures'].items():
         (cross / 'fixtures' / name).write_text(content)
-    for relative, expected in matrix['environment']['hashes'].items():
-        path = cross / relative
-        if path.is_file():
-            assert hashlib.sha256(path.read_bytes()).hexdigest() == expected, relative
+    verify_input_hashes(cross, matrix)
     (cross / 'registry.json').write_text(json.dumps(matrix['registry'], indent=2) + '\n')
     runner = replay_runner_source(matrix['runner_source'])
     if args.quick:
