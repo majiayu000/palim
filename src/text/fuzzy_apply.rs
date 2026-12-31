@@ -317,7 +317,11 @@ pub(crate) fn apply_fuzzy(
             // A complete match (including a relocated match) already establishes
             // that every old scalar is identical. Avoid constructing a diff
             // interner, token arrays and an identity alignment for it.
-            let mut replacement = Vec::with_capacity(patch.len_new);
+            // The matched scalars are no longer needed. Reuse their buffer
+            // for the replacement, growing only if the new hunk needs it.
+            let mut replacement = old;
+            replacement.clear();
+            replacement.reserve_exact(patch.len_new);
             for (op, value) in patch.ops {
                 if op != '-' {
                     replacement.extend(value.chars());
