@@ -41,6 +41,42 @@ if (rows.some(row => !row.ok)) process.exitCode = 1;
 
 @unittest.skipUnless(os.name == "posix", "native runner stub uses a POSIX shebang")
 class InteropOutputs(unittest.TestCase):
+    def test_numbers_survive_the_wire_or_fail_before_creating_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "tools"
+            tools.mkdir()
+            shutil.copy2(TOOLS / "interop.mjs", tools)
+            (tools / "node_modules").symlink_to(TOOLS / "node_modules", target_is_directory=True)
+            fixtures = root / "tests/fixtures"
+            fixtures.mkdir(parents=True)
+            fixture = fixtures / "correctness.json"
+            # Distinguish equivalent spellings and leave digits inside strings alone.
+            fixture.write_text(r'[{"name":"9007199254740993","left":[1.00e+0,0.10,"\"1e400"],'
+                               r'"right":[9007199254740992,1e+3,0e-99999999999999999999]}]')
+            runner = root / "target/release/examples/fixture_runner"
+            runner.parent.mkdir(parents=True)
+            runner.write_text(RUNNER)
+            runner.chmod(0o755)
+            result = subprocess.run(["node", "tools/interop.mjs"], cwd=root,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout[:800])
+            run, = (root / "results").glob("interop-*/")
+            case = json.loads((run / "interop-inputs.json").read_text())[0]
+            self.assertEqual(case, {"name": "9007199254740993", "left": [1, 0.1, '"1e400'],
+                                    "right": [9007199254740992, 1000, 0]})
+
+            for raw in ("9007199254740993", "9.007199254740993e15",
+                        "1.00000000000000001", "1e400", "1e-400", "-0"):
+                with self.subTest(raw=raw):
+                    fixture.write_text('[{"name":"numeric","left":[9007199254740992],'
+                                       '"right":[' + raw + ']}]')
+                    result = subprocess.run(["node", "tools/interop.mjs"], cwd=root,
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("number changes in JavaScript transport: " + raw, result.stderr)
+                    self.assertEqual(set((root / "results").iterdir()), {run})
+
     def test_duplicate_names_fail_before_native_checks(self):
         for names in (["same", "same"], ["keyed-mixed-0"], ["text-0"], [None], ["   "]):
             with self.subTest(names=names), tempfile.TemporaryDirectory() as tmp:
