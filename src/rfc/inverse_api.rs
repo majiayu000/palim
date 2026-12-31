@@ -21,7 +21,7 @@ pub fn invert_json_patch_guarded(left: &Value, patch: &Patch) -> Result<Patch, E
         return Ok(Patch(Vec::new()));
     }
     let (inverse, right) = invert_with_target(left, patch)?;
-    guard(right, &inverse)
+    guard(right, inverse)
 }
 
 // A test-only patch has no inverse operations, but its tests must still run in
