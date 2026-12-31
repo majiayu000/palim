@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # A branch with a pull request is already tested by it.
   push:
+    branches: [main]
+    tags: ["**"]
   pull_request:
 
 permissions:
