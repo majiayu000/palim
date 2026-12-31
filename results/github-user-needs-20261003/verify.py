@@ -196,24 +196,33 @@ with tempfile.TemporaryDirectory(prefix='palim-issue-probe-') as scratch:
     large=project/'large.json'
     large_inputs=[c for c in inputs if c.get('measure')]
     large.write_text(json.dumps(large_inputs+[dict(c,name=c['name']+'-js-workaround',js_match_by_position_false=True) for c in large_inputs]))
-    try:
-        r=subprocess.run(['node','--max-old-space-size=1024',str(script),str(large)],text=True,capture_output=True,timeout=30)
-        result['js_large']={'exit_code':r.returncode,'stderr':r.stderr[-1500:],'memory_limit_mib':1024,'timeout_seconds':30}
-        if r.returncode==0: result['javascript']+=json.loads(r.stdout)['rows']
-    except subprocess.TimeoutExpired:
-        result['js_large']={'timed_out':True,'memory_limit_mib':1024,'timeout_seconds':30}
+    def run_large_javascript():
+        status = {'memory_limit_mib': 1024, 'timeout_seconds': 30}
+        try:
+            r = subprocess.run(['node','--max-old-space-size=1024',str(script),str(large)],
+                               text=True, capture_output=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            return [], dict(status, timed_out=True)
+        status.update(exit_code=r.returncode, stderr=r.stderr[-1500:])
+        return (json.loads(r.stdout)['rows'] if r.returncode == 0 else []), status
+
+    js_rows, result['js_large'] = run_large_javascript()
+    result['javascript'] += js_rows
     # Two further independent processes, alternating engine order. Keep the
     # original run too; all outputs are validated outside the timed diff.
-    result['large_processes']=[{'process':1,'palim':[r for r in result['palim'] if 'loaded_diff_samples_ms' in r],'javascript':[r for r in result['javascript'] if 'loaded_diff_samples_ms' in r]}]
+    result['large_processes']=[{'process':1,'js_large':result['js_large'],'palim':[r for r in result['palim'] if 'loaded_diff_samples_ms' in r],'javascript':[r for r in result['javascript'] if 'loaded_diff_samples_ms' in r]}]
     rust_large=project/'rust-large.json';rust_large.write_text(json.dumps(large_inputs))
     for repeat in [2,3]:
         entry={'process':repeat}
         for engine in (['javascript','palim'] if repeat==2 else ['palim','javascript']):
             if engine=='palim':entry[engine]=json.loads(run([str(binary),str(rust_large)],timeout=30).stdout)
-            else:entry[engine]=json.loads(run(['node','--max-old-space-size=1024',str(script),str(large)],timeout=30).stdout)['rows']
+            else:entry[engine], entry['js_large'] = run_large_javascript()
         result['large_processes'].append(entry)
 (out/'verification.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
 for row in result['palim']:
     if row.get('probe_error'): print(row['name'],'ERROR',row['probe_error'])
     else: print(row['name'],{k:v for k,v in row.items() if k in ['native_forward','native_undo','plain_forward','optimized_forward','forward','undo','rejected','plain_operations','callback_paths','delta1_unchanged','reordered_undo','loaded_diff_samples_ms']})
+failed = [str(p['process']) for p in result['large_processes'] if p['js_large'].get('exit_code') != 0]
+if failed:
+    raise SystemExit(f"Incomplete large JavaScript runs: {', '.join(failed)}; saved {out / 'verification.json'}")
 print('JS large',result['js_large'])
