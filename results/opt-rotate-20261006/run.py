@@ -27,7 +27,8 @@ def main():
     data = json.loads((report / 'measurements.json').read_bytes())
     previous = data['previous_evidence']
     archive_path = repo / previous['path']
-    assert digest(archive_path.read_bytes()) == previous['sha256']
+    if digest(archive_path.read_bytes()) != previous['sha256']:
+        raise ValueError(f'archive digest mismatch: {archive_path}')
     root = Path(tempfile.mkdtemp(prefix='palim-opt-rotate-'))
     print(root, flush=True)
     fixtures = root / 'fixtures'
@@ -39,11 +40,13 @@ def main():
         write_frozen(fixtures / name, content)
     for section in [*data['steps'], data['comparison']]:
         for name, expected in section['environment']['fixture_hashes'].items():
-            assert digest((fixtures / (name + '.json')).read_bytes()) == expected
+            if digest((fixtures / (name + '.json')).read_bytes()) != expected:
+                raise ValueError(f'fixture digest mismatch: {name}')
         aliases = section.get('source_aliases', {})
         for label, files in section['environment']['source_hashes'].items():
             for relative, expected in files.items():
-                assert digest(data['frozen_sources'][aliases.get(label, label)][relative].encode()) == expected
+                if digest(data['frozen_sources'][aliases.get(label, label)][relative].encode()) != expected:
+                    raise ValueError(f'source digest mismatch: {label}/{relative}')
 
     # Build all versions before any timing; sources and locked dependencies
     # are independent of the caller's current checkout and Git history.
@@ -76,7 +79,8 @@ def main():
         row = json.loads(subprocess.check_output([
             str(executable(label, aliases, 'palim-scale-competitor-probe')),
             'json-patch' if label == 'json-patch' else mode, str(fixtures / (case + '.json'))], timeout=240))
-        assert row['self_verified']
+        if row['self_verified'] is not True:
+            raise ValueError(f'timing verification failed: {label}/{case}/{mode}')
         row.update(section=section, label=label, case=case, mode=mode, repeat=repeat,
                    wire_sha256=digest(row.pop('wire').encode()))
         for metric in ['core', 'pipeline']:
@@ -103,7 +107,8 @@ def main():
         selected = [r for r in records if r['section'] == name]
         for case, mode in cases:
             paired = [r for r in selected if r['case'] == case and r['mode'] == mode and r['label'] != 'json-patch']
-            assert len({r['wire_sha256'] for r in paired}) == 1
+            if len({r['wire_sha256'] for r in paired}) != 1:
+                raise ValueError(f'wire disagreement: {name}/{case}/{mode}')
         probes = section['allocations']
         if args.quick:
             probes = [r for r in probes if r['case'] == 'file_migrations_move_copy_5000' and r['mode'] == 'optimized']
@@ -112,10 +117,12 @@ def main():
             row = json.loads(subprocess.check_output([
                 str(executable(label, aliases, 'allocation')), str(fixtures / (case + '.json')),
                 'json-patch' if label == 'json-patch' else mode], timeout=240))
-            assert row['roundtrip_verified'] and row['allocation']['final_live_delta_bytes'] == 0
+            if row['roundtrip_verified'] is not True or row['allocation']['final_live_delta_bytes'] != 0:
+                raise ValueError(f'allocation verification failed: {label}/{case}/{mode}')
             row.update(section=name, label=label, case=case, mode=mode,
                        wire_sha256=digest(row.pop('wire').encode()))
-            assert row['wire_sha256'] == old['wire_sha256']
+            if row['wire_sha256'] != old['wire_sha256']:
+                raise ValueError(f'allocation wire digest mismatch: {label}/{case}/{mode}')
             allocations.append(row)
         save('allocations.json', allocations)
     save('replay.json', dict(quick=args.quick, timing_processes=len(records), allocation_probes=len(allocations),
