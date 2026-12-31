@@ -1,8 +1,10 @@
 mod pointer_costs;
+mod rationalize_parents;
 mod scalar_costs;
 use crate::{Error, Patch, PatchOperation, apply_json_patch, delta, json_equal, pointer};
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
 use pointer_costs::{key_minimum, path_minimum};
+use rationalize_parents::ordered_parents;
 use scalar_costs::ScalarCosts;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -1012,31 +1014,10 @@ fn rationalize_replacements(
 }
 
 fn rationalize(left: &Value, right: &Value, mut patch: Patch, tests: bool) -> Result<Patch, Error> {
-    let mut parents = BTreeSet::new();
-    for op in &patch.0 {
-        let mut cursor = path(op);
-        while let Some(ancestor) = parent(cursor) {
-            parents.insert(ancestor.to_owned());
-            cursor = ancestor;
-        }
-    }
+    let parents = ordered_parents(&patch, tests);
     if parents.is_empty() {
         return Ok(patch);
     }
-    let mut parents: Vec<_> = parents.into_iter().collect();
-    let broad_first = tests
-        && patch
-            .0
-            .iter()
-            .any(|op| matches!(op, PatchOperation::Move(_)));
-    parents.sort_by(|a, b| {
-        let depth = a.matches('/').count().cmp(&b.matches('/').count());
-        // Guarded array moves can snapshot the whole container for every
-        // candidate. Try broad replacements first so an accepted parent removes
-        // its descendants before they trigger those repeated simulations.
-        // Other patches retain the finer-first compression heuristic.
-        (if broad_first { depth } else { depth.reverse() }).then_with(|| a.cmp(b))
-    });
     let original_length = patch.0.len();
     let (mut current_size, mut guard_costs, mut baseline_verified, exact_guard_baseline) = if tests
     {
