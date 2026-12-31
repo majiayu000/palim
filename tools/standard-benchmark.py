@@ -10,14 +10,12 @@ import copy
 import datetime
 import hashlib
 import json
-import os
 import platform
-import signal
 import subprocess
 import time
 from pathlib import Path
 
-from benchmark import darwin_cpu_brand, inputs, peak_rss_mib, rss_timer
+from benchmark import darwin_cpu_brand, inputs, kill_timed_out_runner, peak_rss_mib, rss_timer
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINES = ("json-patch", "plain", "optimized", "guarded", "optimized-guarded")
@@ -118,7 +116,7 @@ def run(engine, fixture, task, dry_run):
     try:
         stdout, stderr = process.communicate(timeout=180)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        kill_timed_out_runner(process)
         process.communicate()
         return {"name": fixture.stem, "engine": engine, "task": task,
                 "status": "skipped-resource-budget", "measured": False,

@@ -42,6 +42,8 @@ def darwin_cpu_brand():
         return None
 
 def rss_timer():
+    if os.name == "nt":
+        return []  # Launch the runner directly so a timeout can terminate it.
     # Minimal POSIX installations can have a shell time keyword but no binary.
     timer = shutil.which('/usr/bin/time')
     return [timer, '-l' if platform.system() == 'Darwin' else '-v'] if timer else []
@@ -55,13 +57,19 @@ def peak_rss_mib(timer, stderr):
     match = re.search(pattern, stderr)
     return int(match[1]) / (1024 ** 2 if darwin else 1024) if match else None
 
+def kill_timed_out_runner(process):
+    if os.name == 'nt':
+        process.kill()
+    else:
+        os.killpg(process.pid, signal.SIGKILL)
+
 def run(cmd):
     timecmd=rss_timer()
     start=time.monotonic()
     p=subprocess.Popen(timecmd+cmd,cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
     try: out,err=p.communicate(timeout=60)
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid,signal.SIGKILL);out,err=p.communicate()
+        kill_timed_out_runner(p);out,err=p.communicate()
         return {'ok':False,'error':'60 second timeout'}
     if p.returncode: return {'ok':False,'error':err[-4000:],'stdout':out[-2000:]}
     lines=out.strip().splitlines()
