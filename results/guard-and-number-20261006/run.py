@@ -53,7 +53,8 @@ def main():
         (probe / "Cargo.lock").write_text(evidence["probe"]["lock"])
         for name, content in evidence["probe"]["sources"].items():
             (probe / "src" / name).write_text(content)
-        subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
+        subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir",
+                        str(probe / "target"), "--manifest-path",
                         str(probe / "Cargo.toml")], check=True)
 
     # Stop building before timing. Each invocation independently verifies both
