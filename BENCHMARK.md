@@ -441,27 +441,35 @@ python3 tools/standard-benchmark.py --task pipeline --engine optimized-guarded
 
 ## 复现与限制
 
+从仓库根目录运行。JavaScript 对比脚本从 `target/release/examples` 读取可执行文件，因此仅在对比步骤将 Cargo 构建目录固定到当前仓库；其他步骤保留调用者的配置。任一步骤失败即停止。
+
 ```sh
-cargo test --locked
-cargo test --features exact-numbers --locked
-cargo test --release --locked
-cargo test --release --features exact-numbers --locked
-cargo clippy --all-targets --locked -- -D warnings
-cargo clippy --all-targets --features exact-numbers --locked -- -D warnings
-cargo fmt --check
-cargo +1.85.0 check --lib --locked
-cargo +1.85.0 check --lib --features exact-numbers --locked
-cargo bench --bench core --features exact-numbers --locked -- --noplot
-npm ci --prefix tools --ignore-scripts --no-audit --no-fund
-cargo build --release --example fixture_runner --example standard_bench --features exact-numbers --locked
-node tools/interop.mjs
-python3 tools/benchmark.py
-python3 tools/standard-benchmark.py --task pipeline
-python3 tools/standard-benchmark.py --task export
-python3 tools/standard-benchmark.py --task apply
-python3 tools/standard-benchmark.py --task inverse
-cargo +nightly fuzz run core -- -max_total_time=115 -max_len=2048 -rss_limit_mb=1024 -seed=20261001
-cargo package --allow-dirty --locked
+(
+  set -e
+  cargo test --locked
+  cargo test --features exact-numbers --locked
+  cargo test --release --locked
+  cargo test --release --features exact-numbers --locked
+  cargo clippy --all-targets --locked -- -D warnings
+  cargo clippy --all-targets --features exact-numbers --locked -- -D warnings
+  cargo fmt --check
+  cargo +1.85.0 check --lib --locked
+  cargo +1.85.0 check --lib --features exact-numbers --locked
+  cargo bench --bench core --features exact-numbers --locked -- --noplot
+  (
+    export CARGO_TARGET_DIR="$PWD/target"
+    npm ci --prefix tools --ignore-scripts --no-audit --no-fund
+    cargo build --release --example fixture_runner --example standard_bench --features exact-numbers --locked
+    node tools/interop.mjs
+    python3 tools/benchmark.py
+    python3 tools/standard-benchmark.py --task pipeline
+    python3 tools/standard-benchmark.py --task export
+    python3 tools/standard-benchmark.py --task apply
+    python3 tools/standard-benchmark.py --task inverse
+  )
+  cargo +nightly fuzz run core -- -max_total_time=115 -max_len=2048 -rss_limit_mb=1024 -seed=20261001
+  cargo package --allow-dirty --locked
+)
 ```
 
 完整生成器、种子与首次 512 MiB fuzz 限额导致的 OOM 诊断也保留在 results/fuzz：当时空输入可成功重放，活跃堆约 42 MiB，RSS 包含 libFuzzer 特征和 ASan quarantine；最终只增加测试运行器 RSS 限额，未减少断言或关闭 sanitizer。
