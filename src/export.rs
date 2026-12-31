@@ -72,6 +72,7 @@ pub(crate) fn positional_reorder(
         _ => true,
     };
     let mut cost = 0u128;
+    let mut replacements = 0;
     for (index, (old, new)) in source.iter().zip(target).enumerate() {
         // Matching proved that the unique token sets are identical. Checking
         // the target once therefore also establishes scalar/canonical source
@@ -80,6 +81,7 @@ pub(crate) fn positional_reorder(
             return Ok(false);
         }
         if old != new {
+            replacements += 1;
             let digits = index.checked_ilog10().map_or(1, |v| v + 1) as u128;
             let value_bytes = match new {
                 // arbitrary_precision serializes a normalized Number verbatim.
@@ -93,7 +95,8 @@ pub(crate) fn positional_reorder(
             }
         }
     }
-    out.reserve(source.len());
+    // Only the changed positions emit operations.
+    out.reserve(replacements);
     for (index, (old, new)) in source.iter().zip(target).enumerate() {
         if old != new {
             out.push(PatchOperation::Replace(ReplaceOperation {
