@@ -225,13 +225,10 @@ fn walk(
                 replace_disjoint(source, target, path, out);
                 return Ok(());
             }
-            let mut moved = vec![false; source.len()];
+            let has_moves = !parts.moves.is_empty();
             let mut removed = vec![false; source.len()];
             for &old in parts.removals.keys() {
                 removed[old] = true;
-            }
-            for &old in parts.moves.values() {
-                moved[old] = true;
             }
             for (&old, change) in parts.removals.iter().rev() {
                 if change[2] == json!(0) {
@@ -258,9 +255,16 @@ fn walk(
                     .or_else(|| remaining.next())
                     .ok_or_else(|| Error::new(path.as_str(), "invalid array mapping"))?;
                 *old_slot = Some(old);
-                desired.push(old);
+                if has_moves {
+                    desired.push(old);
+                }
             }
-            if !parts.moves.is_empty() {
+            if has_moves {
+                // Move-only rank state is unnecessary for add/remove/edit scripts.
+                let mut moved = vec![false; source.len()];
+                for &old in parts.moves.values() {
+                    moved[old] = true;
+                }
                 // Reserve a final slot for every moved item immediately before its
                 // next survivor, or after all originals if no survivor follows.
                 // Survivors are already in original order. Thus the final occupied
