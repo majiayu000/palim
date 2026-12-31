@@ -23,7 +23,7 @@ pub(crate) fn copy_addition(value: &Value) -> Value {
     copied
 }
 
-fn normalize_addition(value: &mut Value) {
+pub(crate) fn normalize_addition(value: &mut Value) {
     match value {
         Value::Array(values) => values.iter_mut().for_each(normalize_addition),
         Value::Object(values) => values.values_mut().for_each(normalize_addition),

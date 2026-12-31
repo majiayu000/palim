@@ -79,3 +79,40 @@ fn native_diff_node_filter_still_sees_the_equal_string() {
     );
     assert!(seen.load(Ordering::Relaxed));
 }
+
+#[test]
+fn filtered_additions_move_projected_strings_into_the_delta() {
+    let engine = DiffPatcher::new(DiffOptions {
+        node_filter: Some(Arc::new(|path, _, _| !path.ends_with("/skip"))),
+        ..Default::default()
+    });
+    let payload = "x".repeat(64 * 1024);
+    let row = json!({"z": [payload, null], "skip": false, "a": 1.25});
+    let kept = json!({"z": [payload, null], "a": 1.25});
+    for (left, right, expected, wire, limit) in [
+        (
+            json!({}),
+            json!({"a/~": row}),
+            json!({"a/~": kept}),
+            json!({"a/~":[kept]}),
+            1,
+        ),
+        // Arrays also own a pre-matching copy of each admitted row.
+        (
+            json!([]),
+            json!([row]),
+            json!([kept]),
+            json!({"_t":"a","0":[kept]}),
+            2,
+        ),
+    ] {
+        LARGE.set(Some(0));
+        let delta = engine.diff(&left, &right).unwrap().unwrap();
+        let large = LARGE.replace(None).unwrap();
+        assert_eq!(delta.as_value(), &wire);
+        assert_eq!(patch(&left, &delta).unwrap(), expected);
+        assert_eq!(unpatch(&expected, &delta).unwrap(), left);
+        eprintln!("left={left} payload-sized allocations={large}");
+        assert!(large <= limit);
+    }
+}
