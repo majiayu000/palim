@@ -147,6 +147,11 @@ fn parse_coord(coord: &str, path: &str) -> Result<(usize, usize), Error> {
 
 fn decode_uri(encoded: &str, path: &str) -> Result<String, Error> {
     let bytes = encoded.as_bytes();
+    // An operation without percent escapes is already valid UTF-8.
+    // Copy the complete line instead of decoding it one byte at a time.
+    if !bytes.contains(&b'%') {
+        return Ok(encoded.to_owned());
+    }
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
