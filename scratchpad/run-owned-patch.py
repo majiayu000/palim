@@ -17,6 +17,8 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROBE = ROOT / "scratchpad/owned_patch.rs"
 ARCHIVE = ROOT / "results/addition-copy-20261006/evidence.zip"
+# Published by results/owned-patch-20261007/measurements.json.
+FIXTURE_ARCHIVE_SHA256 = "49a8876b7168d080ae3eb30718a42fdc69330e250ebddad80b74da903a24c5fe"
 CASES = ["add-wide-10000", "add-wide-100000", "scalar-guards-100000", "unchanged-100000", "small-config-edit"]
 ENGINES = ["palim-borrowed", "json-patch", "owned-ready", "owned-clone"]
 
@@ -44,13 +46,17 @@ def main():
         ["git", "archive", commit, "Cargo.toml", "Cargo.lock", "src", "benches", "README.md"],
         cwd=ROOT, capture_output=True, check=True,
     ).stdout
+    fixture_archive = ARCHIVE.read_bytes()
+    fixture_digest = digest(fixture_archive)
+    if not args.verify_only and fixture_digest != FIXTURE_ARCHIVE_SHA256:
+        raise RuntimeError(f"frozen fixture archive checksum mismatch: {ARCHIVE}")
     evidence = {
         "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "source_commit": commit,
         "source_archive_sha256": digest(source),
         "prototype_sha256": digest(PROBE.read_bytes()),
         "runner_sha256": digest(pathlib.Path(__file__).read_bytes()),
-        "fixture_archive_sha256": digest(ARCHIVE.read_bytes()),
+        "fixture_archive_sha256": fixture_digest,
         "environment": {"platform": platform.platform(), "rustc": command(["rustc", "-Vv"]).strip(),
                         "cargo": command(["cargo", "-V"]).strip()},
         "method": {
@@ -99,11 +105,12 @@ def main():
         if not args.verify_only:
             fixtures = folder / "fixtures"
             fixtures.mkdir()
-            with zipfile.ZipFile(ARCHIVE) as archive:
+            with zipfile.ZipFile(io.BytesIO(fixture_archive)) as archive:
                 for case in CASES:
                     raw = archive.read("fixtures/" + case + ".json")
                     (fixtures / (case + ".json")).write_bytes(raw)
                     evidence["fixtures"][case] = digest(raw)
+            del fixture_archive
             binary = folder / "target/release/examples/owned_probe"
             for repeat in range(3):
                 order = ENGINES[repeat:] + ENGINES[:repeat]
