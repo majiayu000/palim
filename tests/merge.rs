@@ -224,3 +224,31 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn merge_diagnostics_retain_all_segments_at_the_depth_limit() {
+    let mut left = json!(1);
+    let mut right = json!(null);
+    let mut path = String::new();
+    for depth in 0..128 {
+        let key = format!("{depth}/~");
+        left = json!({(&key): left});
+        right = json!({(&key): right});
+        path = format!("/{depth}~1~0{path}");
+    }
+    assert_eq!(diff_merge_patch(&left, &right).unwrap_err().path, path);
+
+    let mut first = json!(false);
+    let mut second = json!({});
+    let mut path = String::new();
+    for depth in 0..127 {
+        let key = format!("~/{depth}");
+        first = json!({(&key): first});
+        second = json!({(&key): second});
+        path = format!("/~0~1{depth}{path}");
+    }
+    assert_eq!(
+        compose_merge_patches(&first, &second).unwrap_err().path,
+        path
+    );
+}

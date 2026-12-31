@@ -1,6 +1,8 @@
 use crate::{Error, delta::check_depth};
 use serde_json::{Map, Value};
 
+const MAX_DEPTH: usize = 128;
+
 /// Apply an RFC 7396 JSON Merge Patch without changing the source.
 ///
 /// Object members with null patch values are removed. Other members are merged
@@ -8,8 +10,8 @@ use serde_json::{Map, Value};
 /// A non-object patch replaces the entire source, including a root null patch.
 /// Source and patch nesting must not exceed 128 containers.
 pub fn merge_patch(source: &Value, patch: &Value) -> Result<Value, Error> {
-    check_depth(source, 128)?;
-    check_depth(patch, 128)?;
+    check_depth(source, MAX_DEPTH)?;
+    check_depth(patch, MAX_DEPTH)?;
     Ok(apply_borrowed(source, patch))
 }
 
@@ -94,8 +96,8 @@ fn apply_borrowed(source: &Value, patch: &Value) -> Value {
 /// On error the source is unchanged. Both inputs are validated before
 /// applying changes to the source.
 pub fn merge_patch_in_place(source: &mut Value, patch: &Value) -> Result<(), Error> {
-    check_depth(source, 128)?;
-    check_depth(patch, 128)?;
+    check_depth(source, MAX_DEPTH)?;
+    check_depth(patch, MAX_DEPTH)?;
     apply(source, patch);
     Ok(())
 }
@@ -109,9 +111,9 @@ pub fn merge_patch_in_place(source: &mut Value, patch: &Value) -> Result<(), Err
 /// Unchanged object roots yield `{}`; unchanged non-object roots yield that
 /// same value, because applying `{}` would turn them into an object.
 pub fn diff_merge_patch(left: &Value, right: &Value) -> Result<Value, Error> {
-    check_depth(left, 128)?;
-    check_depth(right, 128)?;
-    difference(left, right, &mut Vec::new())
+    check_depth(left, MAX_DEPTH)?;
+    check_depth(right, MAX_DEPTH)?;
+    difference(left, right, None)
 }
 
 /// Compose two RFC 7396 merge patches for every possible source document.
@@ -122,9 +124,9 @@ pub fn diff_merge_patch(left: &Value, right: &Value) -> Result<Value, Error> {
 /// patch would preserve them. Such compositions return an error at the first
 /// unrepresentable node rather than silently changing their meaning.
 pub fn compose_merge_patches(first: &Value, second: &Value) -> Result<Value, Error> {
-    check_depth(first, 128)?;
-    check_depth(second, 128)?;
-    compose(first, second, &mut Vec::new())
+    check_depth(first, MAX_DEPTH)?;
+    check_depth(second, MAX_DEPTH)?;
+    compose(first, second, None)
 }
 
 fn apply(target: &mut Value, patch: &Value) {
@@ -170,7 +172,7 @@ fn apply(target: &mut Value, patch: &Value) {
     }
 }
 
-fn difference<'a>(left: &Value, right: &'a Value, path: &mut Vec<&'a str>) -> Result<Value, Error> {
+fn difference(left: &Value, right: &Value, path: Option<&Segment<'_>>) -> Result<Value, Error> {
     let Value::Object(target) = right else {
         return Ok(right.clone());
     };
@@ -189,21 +191,18 @@ fn difference<'a>(left: &Value, right: &'a Value, path: &mut Vec<&'a str>) -> Re
             continue;
         }
         if value.is_null() {
-            path.push(key);
-            let escaped = escaped_path(path);
-            path.pop();
             return Err(Error {
-                path: escaped,
+                path: escaped_path(Some(&Segment { key, parent: path })),
                 message: "RFC 7396 cannot assign null to an object member; null means deletion"
                     .into(),
             });
         }
         let patch = if value.is_object() {
-            // Borrow path segments; successful branches never need diagnostic pointers.
-            path.push(key);
-            let result = difference(previous.unwrap_or(&Value::Null), value, path);
-            path.pop();
-            result?
+            difference(
+                previous.unwrap_or(&Value::Null),
+                value,
+                Some(&Segment { key, parent: path }),
+            )?
         } else {
             value.clone()
         };
@@ -212,7 +211,7 @@ fn difference<'a>(left: &Value, right: &'a Value, path: &mut Vec<&'a str>) -> Re
     Ok(Value::Object(changes))
 }
 
-fn compose<'a>(first: &Value, second: &'a Value, path: &mut Vec<&'a str>) -> Result<Value, Error> {
+fn compose(first: &Value, second: &Value, path: Option<&Segment<'_>>) -> Result<Value, Error> {
     let Value::Object(next) = second else {
         return Ok(second.clone());
     };
@@ -248,11 +247,7 @@ fn compose<'a>(first: &Value, second: &'a Value, path: &mut Vec<&'a str>) -> Res
     for (key, value) in next {
         let merged = match previous.get(key) {
             Some(old) if value.is_object() => {
-                // Keep borrowed path segments; only failures need a JSON Pointer.
-                path.push(key);
-                let merged = compose(old, value, path);
-                path.pop();
-                merged?
+                compose(old, value, Some(&Segment { key, parent: path }))?
             }
             _ => value.clone(),
         };
@@ -267,7 +262,23 @@ fn compose<'a>(first: &Value, second: &'a Value, path: &mut Vec<&'a str>) -> Res
     Ok(Value::Object(combined))
 }
 
-fn escaped_path(path: &[&str]) -> String {
+// Each recursive call lends its segment to the next one. Successful
+// operations never need heap storage for the diagnostic path.
+struct Segment<'a> {
+    key: &'a str,
+    parent: Option<&'a Segment<'a>>,
+}
+
+fn escaped_path(mut segment: Option<&Segment<'_>>) -> String {
+    // The public entry points have already checked the 128-container limit.
+    let mut keys = [""; MAX_DEPTH];
+    let mut start = keys.len();
+    while let Some(current) = segment {
+        start -= 1;
+        keys[start] = current.key;
+        segment = current.parent;
+    }
+    let path = &keys[start..];
     let bytes = path
         .iter()
         .map(|key| 1 + key.len() + key.bytes().filter(|b| matches!(b, b'~' | b'/')).count())
