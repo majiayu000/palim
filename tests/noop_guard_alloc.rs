@@ -44,3 +44,44 @@ fn empty_inverse_does_not_clone_large_baseline_values() {
         assert!(invert(&too_deep, &empty).is_err());
     }
 }
+
+#[test]
+fn guards_reuse_owned_replacement_payloads() {
+    use palim::{JsonPatchOptions, apply_json_patch, diff_json_patch};
+
+    let left = json!({"a/b~": 1});
+    let right = json!({"a/b~": "x".repeat(256 * 1024)});
+    let options = JsonPatchOptions {
+        factorize: false,
+        rationalize: false,
+        tests: true,
+    };
+    LARGE.with(|count| count.set(Some(0)));
+    let forward = diff_json_patch(&left, &right, &options).unwrap();
+    let forward_large = LARGE.with(|count| count.replace(None)).unwrap();
+    assert_eq!(apply_json_patch(&left, &forward).unwrap(), right);
+    assert_eq!(
+        serde_json::to_value(&forward).unwrap(),
+        json!([
+            {"op":"test", "path":"/a~1b~0", "value":1},
+            {"op":"replace", "path":"/a~1b~0", "value":right["a/b~"]}
+        ])
+    );
+
+    let undo: Patch = serde_json::from_value(json!([
+        {"op":"replace", "path":"/a~1b~0", "value":1}
+    ]))
+    .unwrap();
+    LARGE.with(|count| count.set(Some(0)));
+    let inverse = invert_json_patch_guarded(&right, &undo).unwrap();
+    let inverse_large = LARGE.with(|count| count.replace(None)).unwrap();
+    assert_eq!(inverse, forward);
+    assert!(apply_json_patch(&json!({"a/b~": 2}), &inverse).is_err());
+
+    // The forward patch and replay each need a payload. Inversion also
+    // needs its initial shadow, but inserting tests need not copy the op.
+    assert!(
+        forward_large <= 2 && inverse_large <= 3,
+        "{forward_large}, {inverse_large}"
+    );
+}

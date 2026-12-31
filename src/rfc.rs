@@ -56,7 +56,7 @@ pub(crate) fn optimize(
         patch = rationalize(left, right, patch, options.tests)?;
     }
     if options.tests {
-        patch = guard(left.clone(), &patch)?;
+        patch = guard(left.clone(), patch)?;
     }
     Ok(patch)
 }
@@ -1584,11 +1584,11 @@ fn invalidate_guards(shadow: &Value, op: &PatchOperation, tested: &mut BTreeSet<
     }
 }
 
-fn guard(mut shadow: Value, patch: &Patch) -> Result<Patch, Error> {
+fn guard(mut shadow: Value, patch: Patch) -> Result<Patch, Error> {
     let mut output = Vec::new();
     let mut tested = BTreeSet::new();
-    for (index, op) in patch.0.iter().enumerate() {
-        for (path, value) in unique_guard_values(&shadow, op, &mut tested)?
+    for (index, op) in patch.0.into_iter().enumerate() {
+        for (path, value) in unique_guard_values(&shadow, &op, &mut tested)?
             .into_iter()
             .flatten()
         {
@@ -1602,9 +1602,9 @@ fn guard(mut shadow: Value, patch: &Patch) -> Result<Patch, Error> {
                 value,
             }));
         }
-        output.push(op.clone());
-        invalidate_guards(&shadow, op, &mut tested);
-        crate::apply_json_patch_step(&mut shadow, op, index)?;
+        invalidate_guards(&shadow, &op, &mut tested);
+        crate::apply_json_patch_step(&mut shadow, &op, index)?;
+        output.push(op);
     }
     Ok(Patch(output))
 }
@@ -1660,7 +1660,7 @@ mod guard_cost_tests {
                     );
                 }
             }
-            let guarded = guard(left.clone(), &original).unwrap();
+            let guarded = guard(left.clone(), original.clone()).unwrap();
             assert_eq!(guarded.0.len(), original.0.len() + 2);
             assert!(bytes(&guarded).unwrap() < count * 200 + 200);
             let mut actual = left.clone();
@@ -1682,7 +1682,7 @@ mod guard_cost_tests {
             {"op":"remove","path":"/a/0"},
             {"op":"replace","path":"/a/0/x","value":4}
         ]));
-        let guarded = guard(left.clone(), &original).unwrap();
+        let guarded = guard(left.clone(), original.clone()).unwrap();
         assert!(guarded.0.iter().any(|operation| matches!(operation,
             PatchOperation::Test(test) if test.path.as_str() == "/a/0/x" && test.value == json!(2)
         )));
@@ -1722,7 +1722,7 @@ mod guard_cost_tests {
                 crate::apply_json_patch_step(&mut shadow, &operation, step).unwrap();
                 original.0.push(operation);
             }
-            let guarded = guard(left.clone(), &original).unwrap();
+            let guarded = guard(left.clone(), original.clone()).unwrap();
             proptest::prop_assert_eq!(apply_json_patch(&left, &guarded).unwrap(), shadow);
             let (size, _) = guarded_bytes(&left, &original, true, &[]).unwrap();
             proptest::prop_assert_eq!(size, bytes(&guarded).unwrap());
@@ -1753,14 +1753,14 @@ mod guard_cost_tests {
                 let original = Patch(values.as_array().unwrap().iter().enumerate().map(|(index,value)| {
                     decode(json!({"op":"add","path":pointer(container,if index%2==0 {"0"} else {"-"}),"value":value})).unwrap()
                 }).collect());
-                let actual = guard(left.clone(), &original).unwrap();
+                let actual = guard(left.clone(), original.clone()).unwrap();
                 let (size, costs, shadow) =
                     guarded_operation_bytes(&left, original.0.iter(), original.0.len(), &[])
                         .unwrap();
                 assert_eq!(size, bytes(&actual).unwrap());
                 assert_eq!(shadow, apply_json_patch(&left, &original).unwrap());
                 for end in 0..=original.0.len() {
-                    let prefix = guard(left.clone(), &Patch(original.0[..end].to_vec())).unwrap();
+                    let prefix = guard(left.clone(), Patch(original.0[..end].to_vec())).unwrap();
                     assert_eq!(costs[end].bytes, bytes(&prefix).unwrap());
                     assert_eq!(costs[end].operations, prefix.0.len());
                     assert_eq!(
@@ -1798,7 +1798,7 @@ mod guard_cost_tests {
         let (size, costs) = guarded_bytes(&left, &original, true, &[]).unwrap();
         assert_eq!(
             size,
-            bytes(&guard(left.clone(), &original).unwrap()).unwrap()
+            bytes(&guard(left.clone(), original.clone()).unwrap()).unwrap()
         );
         for end in 0..=original.0.len() {
             assert_eq!(
@@ -1819,7 +1819,7 @@ mod guard_cost_tests {
                 guarded_bytes(&left, &invalid_patch, true, &[])
                     .err()
                     .unwrap(),
-                guard(left.clone(), &invalid_patch).unwrap_err()
+                guard(left.clone(), invalid_patch).unwrap_err()
             );
         }
         // Adding at the root replaces the document, including its type. It
@@ -1836,7 +1836,7 @@ mod guard_cost_tests {
         let (size, costs) = guarded_bytes(&left, &root_writes, true, &[]).unwrap();
         assert_eq!(
             size,
-            bytes(&guard(left.clone(), &root_writes).unwrap()).unwrap()
+            bytes(&guard(left.clone(), root_writes.clone()).unwrap()).unwrap()
         );
         for end in 0..=root_writes.0.len() {
             assert_eq!(
@@ -1869,7 +1869,7 @@ mod guard_cost_tests {
             );
             let left = Value::Object(fields);
             let original = patch(json!([{"op":"remove","path":"/a~1~0🦀"}]));
-            let actual = guard(left.clone(), &original).unwrap();
+            let actual = guard(left.clone(), original).unwrap();
             let expected = format!(
                 r#"[{{"op":"test","path":"/a~1~0🦀","value":{expected}}},{{"op":"remove","path":"/a~1~0🦀"}}]"#
             );
@@ -1899,7 +1899,7 @@ mod guard_cost_tests {
                 "addition parent is missing",
             ),
         ] {
-            let error = guard(left.clone(), &patch(operations)).unwrap_err();
+            let error = guard(left.clone(), patch(operations)).unwrap_err();
             assert_eq!(error, Error::new(path, message));
         }
         for operation in [
@@ -1911,7 +1911,7 @@ mod guard_cost_tests {
                 operation
             ]));
             assert_eq!(
-                guard(left.clone(), &operations).unwrap_err(),
+                guard(left.clone(), operations.clone()).unwrap_err(),
                 apply_json_patch(&left, &operations).unwrap_err()
             );
         }
@@ -1961,7 +1961,7 @@ mod guard_cost_tests {
                     serde_json::to_vec(&expected).unwrap()
                 );
                 let output = if tests {
-                    guard(left.clone(), &optimized).unwrap()
+                    guard(left.clone(), optimized).unwrap()
                 } else {
                     optimized
                 };
@@ -1998,13 +1998,13 @@ mod guard_cost_tests {
             original.0[2].clone(),
         ]);
         assert_eq!(
-            serde_json::to_vec(&guard(left.clone(), &original).unwrap())
+            serde_json::to_vec(&guard(left.clone(), original.clone()).unwrap())
                 .unwrap()
                 .len(),
             7366
         );
         assert_eq!(
-            serde_json::to_vec(&guard(left.clone(), &expected).unwrap())
+            serde_json::to_vec(&guard(left.clone(), expected.clone()).unwrap())
                 .unwrap()
                 .len(),
             7365
@@ -2014,7 +2014,7 @@ mod guard_cost_tests {
             serde_json::to_vec(&optimized).unwrap(),
             serde_json::to_vec(&expected).unwrap()
         );
-        let output = guard(left.clone(), &optimized).unwrap();
+        let output = guard(left.clone(), optimized).unwrap();
         assert!(json_equal(
             &apply_json_patch(&left, &output).unwrap(),
             &right
@@ -2055,7 +2055,7 @@ mod guard_cost_tests {
         assert_eq!(serde_json::to_value(&optimized).unwrap(), expected);
         for tests in [false, true] {
             let output = if tests {
-                guard(left.clone(), &optimized).unwrap()
+                guard(left.clone(), optimized.clone()).unwrap()
             } else {
                 optimized.clone()
             };
@@ -2095,7 +2095,7 @@ mod guard_cost_tests {
         assert_eq!(serde_json::to_value(&optimized).unwrap(), expected);
         for tests in [false, true] {
             let output = if tests {
-                guard(left.clone(), &optimized).unwrap()
+                guard(left.clone(), optimized.clone()).unwrap()
             } else {
                 optimized.clone()
             };
@@ -2163,7 +2163,7 @@ mod guard_cost_tests {
             );
             for tests in [false, true] {
                 let output = if tests {
-                    guard(left.clone(), &optimized).unwrap()
+                    guard(left.clone(), optimized.clone()).unwrap()
                 } else {
                     optimized.clone()
                 };
@@ -2237,7 +2237,7 @@ mod guard_cost_tests {
                     serde_json::to_vec(&expected).unwrap()
                 );
                 let guarded = if tests {
-                    guard(left.clone(), &optimized).unwrap()
+                    guard(left.clone(), optimized).unwrap()
                 } else {
                     optimized
                 };
@@ -2373,7 +2373,7 @@ mod guard_cost_tests {
                     serde_json::to_vec(&expected).unwrap()
                 );
                 let output = if tests {
-                    guard(left.clone(), &optimized).unwrap()
+                    guard(left.clone(), optimized).unwrap()
                 } else {
                     optimized
                 };
@@ -2454,7 +2454,7 @@ mod guard_cost_tests {
                         })
                         .collect(),
                 );
-                let actual_guards = guard(left.clone(), &candidate).unwrap();
+                let actual_guards = guard(left.clone(), candidate.clone()).unwrap();
                 let (expected_size, expected_costs) =
                     guarded_bytes(&left, &candidate, true, &[]).unwrap();
                 assert_eq!(size, bytes(&actual_guards).unwrap());
@@ -2509,7 +2509,7 @@ mod guard_cost_tests {
                 0,
                 test_size + bytes(&replacement).unwrap() + 1,
             );
-            let full_size = bytes(&guard(left.clone(), &candidate).unwrap()).unwrap();
+            let full_size = bytes(&guard(left.clone(), candidate).unwrap()).unwrap();
             assert_ne!(invalid_reused_size, full_size);
         }
     }
@@ -2697,7 +2697,7 @@ mod guard_cost_tests {
                     })
                     .collect(),
             );
-            let actual = guard(left.clone(), &original).unwrap();
+            let actual = guard(left.clone(), original.clone()).unwrap();
             let (size, costs, shadow) =
                 guarded_operation_bytes(&left, original.0.iter(), original.0.len(), &[]).unwrap();
             assert_eq!(size, bytes(&actual).unwrap());
@@ -2705,7 +2705,7 @@ mod guard_cost_tests {
             json_patch::patch(&mut applied, &actual).unwrap();
             assert_eq!(shadow, applied);
             for end in 0..=original.0.len() {
-                let prefix = guard(left.clone(), &Patch(original.0[..end].to_vec())).unwrap();
+                let prefix = guard(left.clone(), Patch(original.0[..end].to_vec())).unwrap();
                 assert_eq!(costs[end].bytes, bytes(&prefix).unwrap());
                 assert_eq!(costs[end].operations, prefix.0.len());
                 assert_eq!(
@@ -2746,10 +2746,10 @@ mod guard_cost_tests {
         let (size, costs) = guarded_bytes(&left, &original, true, &[]).unwrap();
         assert_eq!(
             size,
-            bytes(&guard(left.clone(), &original).unwrap()).unwrap()
+            bytes(&guard(left.clone(), original.clone()).unwrap()).unwrap()
         );
         for end in 0..=original.0.len() {
-            let prefix = guard(left.clone(), &Patch(original.0[..end].to_vec())).unwrap();
+            let prefix = guard(left.clone(), Patch(original.0[..end].to_vec())).unwrap();
             assert_eq!(costs[end].bytes, bytes(&prefix).unwrap());
             assert_eq!(costs[end].operations, prefix.0.len());
             assert_eq!(
@@ -2765,7 +2765,7 @@ mod guard_cost_tests {
             .push(decode(json!({"op":"move","from":"/o/missing","path":"/o/end"})).unwrap());
         assert_eq!(
             guarded_bytes(&left, &invalid, true, &[]).err(),
-            guard(left, &invalid).err()
+            guard(left, invalid).err()
         );
     }
 
@@ -2785,7 +2785,7 @@ mod guard_cost_tests {
             ),
         ];
         for (left, patch) in cases {
-            let actual = guard(left.clone(), &patch).unwrap();
+            let actual = guard(left.clone(), patch.clone()).unwrap();
             let expected = bytes(&actual).unwrap();
             let (size, costs) = guarded_bytes(&left, &patch, true, &[]).unwrap();
             assert_eq!(size, expected);
@@ -2829,7 +2829,7 @@ mod guard_cost_tests {
             {"op":"remove","path":"/a/1"},
             {"op":"move","from":"/a/1","path":"/dest/2"}
         ]));
-        let actual = guard(left.clone(), &candidate).unwrap();
+        let actual = guard(left.clone(), candidate.clone()).unwrap();
         let (size, candidate_costs) = guarded_bytes(&left, &candidate, true, &costs[..=2]).unwrap();
         assert_eq!(size, bytes(&actual).unwrap());
         assert_eq!(candidate_costs.last().unwrap().operations, actual.0.len());
@@ -2857,7 +2857,7 @@ mod guard_cost_tests {
             {"op":"replace","path":"/a","value":[3]},
             {"op":"add","path":"/dest/2","value":2}
         ]));
-        let actual = guard(left.clone(), &next).unwrap();
+        let actual = guard(left.clone(), next.clone()).unwrap();
         let (size, costs) = guarded_bytes(&left, &next, true, &candidate_costs[..=4]).unwrap();
         assert_eq!(size, bytes(&actual).unwrap());
         assert_eq!(costs.last().unwrap().operations, actual.0.len());
