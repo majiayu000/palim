@@ -1,4 +1,5 @@
 """The history workload bytes must match the published fixture checksums."""
+from contextlib import contextmanager
 import hashlib
 from pathlib import Path
 import runpy
@@ -29,6 +30,35 @@ class HistoryFixtureBytes(unittest.TestCase):
             out = Path(tmp) / "fixtures"
             subprocess.run([sys.executable, str(SCRIPT), str(out)], check=True)
             self.assert_published(out)
+
+    def test_partial_write_can_be_retried(self):
+        normal_open = Path.open
+        for failed_name in CHECKSUMS:
+            with self.subTest(fixture=failed_name), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+
+                @contextmanager
+                def fail_write(path, mode="r", *args, **kwargs):
+                    with normal_open(path, mode, *args, **kwargs) as target:
+                        if mode == "xb" and path.name == failed_name:
+                            write = target.write
+
+                            def partial(data):
+                                write(data[:8])
+                                raise OSError("simulated disk full")
+
+                            with patch.object(target, "write", partial):
+                                yield target
+                        else:
+                            yield target
+
+                with patch.object(Path, "open", fail_write), patch.object(
+                        sys, "argv", [str(SCRIPT), str(out)]):
+                    with self.assertRaisesRegex(OSError, "simulated disk full"):
+                        runpy.run_path(str(SCRIPT), run_name="__main__")
+                self.assertFalse((out / failed_name).exists())
+                subprocess.run([sys.executable, str(SCRIPT), str(out)], check=True)
+                self.assert_published(out)
 
     def test_conflicting_second_fixture_leaves_first_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
