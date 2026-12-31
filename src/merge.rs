@@ -30,6 +30,37 @@ fn apply_borrowed(source: &Value, patch: &Value) -> Value {
         return Value::Object(Map::new());
     }
 
+    // Deleting only a suffix of the original key order cannot reorder
+    // any retained key, even when serde_json uses insertion-ordered maps
+    // with swap-removal. Clone just the retained prefix in that case.
+    if changes.len() > 1
+        && previous
+            .keys()
+            .next_back()
+            .is_some_and(|key| changes.get(key).is_some_and(Value::is_null))
+        && changes.values().all(Value::is_null)
+    {
+        let suffix = previous
+            .keys()
+            .rev()
+            .take_while(|key| changes.contains_key(*key))
+            .count();
+        let prefix = previous.len() - suffix;
+        if previous
+            .keys()
+            .take(prefix)
+            .all(|key| !changes.contains_key(key))
+        {
+            return Value::Object(
+                previous
+                    .iter()
+                    .take(prefix)
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            );
+        }
+    }
+
     // Reserve existing slots without cloning values the patch changes. Apply
     // removals in patch order to preserve Map::remove's ordering behavior.
     let mut result: Map<String, Value> = previous
