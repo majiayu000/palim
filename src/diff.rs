@@ -117,14 +117,13 @@ fn node_changed(
                     {
                         continue;
                     }
-                    if options.node_filter.is_some() {
-                        if let Some(projected) =
-                            filtered_child(None, Some(new), options, &pointer(path, key))
-                        {
-                            delta.insert(key.clone(), json!([projected]));
-                        }
-                    } else {
+                    if options.node_filter.is_none() {
                         delta.insert(key.clone(), json!([new]));
+                    } else if let Some(mut projected) =
+                        filtered_child(None, Some(new), options, &pointer(path, key))
+                    {
+                        crate::export::normalize_addition(&mut projected);
+                        delta.insert(key.clone(), Value::Array(vec![projected]));
                     }
                 }
             }
@@ -730,8 +729,9 @@ fn array_diff(
             }
         } else {
             let addition = if child_options.node_filter.is_some() {
-                let projected = project_present(None, &b[new], child_options, &pointer(path, new));
-                json!([projected])
+                let mut value = project_present(None, &b[new], child_options, &pointer(path, new));
+                crate::export::normalize_addition(&mut value);
+                Value::Array(vec![value])
             } else {
                 json!([b[new]])
             };
