@@ -262,11 +262,19 @@ impl Context<'_> {
         // already short-circuits within_tolerance without decimal work;
         // unequal numbers still take the full numeric accounting path.
         let nonnumeric = matches!(left, Some(Value::Null | Value::Bool(_) | Value::String(_)));
+        // Two empty containers also contribute a single terminal unit.
+        // Check only emptiness, not recursive equality, to keep the normal
+        // traversal and comparison budgets for nonempty containers.
+        let empty_container_pair = match (left, right) {
+            (Some(Value::Array(a)), Some(Value::Array(b))) => a.is_empty() && b.is_empty(),
+            (Some(Value::Object(a)), Some(Value::Object(b))) => a.is_empty() && b.is_empty(),
+            _ => false,
+        };
         if self.options.node_filter.is_none()
             && self.options.custom_equal.is_none()
-            && (nonnumeric || matches!(left, Some(Value::Number(_))))
+            && (empty_container_pair || nonnumeric || matches!(left, Some(Value::Number(_))))
         {
-            if left == right {
+            if empty_container_pair || left == right {
                 self.visit_child(parent, segment)?;
                 if record {
                     self.units += 1;
