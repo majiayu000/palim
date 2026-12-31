@@ -29,7 +29,7 @@ metadata = {
     "candidate_base_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=candidate, text=True).strip(),
     "candidate_diff": subprocess.check_output(["git", "diff", "--", "src"], cwd=candidate, text=True),
     "cargo_lock_sha256": sha(candidate / "Cargo.lock"),
-    "source_sha256": {label: {str(p.relative_to(root)): sha(p) for p in sorted((root / "src").glob("*.rs"))} for label, root in [("baseline",baseline),("candidate",candidate)]},
+    "source_sha256": {label: {str(p.relative_to(root)): sha(p) for p in sorted((root / "src").rglob("*.rs")) if p.is_file()} for label, root in [("baseline",baseline),("candidate",candidate)]},
     "binary_sha256": {label: sha(path) for label,path in binaries.items()},
     "fixture_sha256": {case: sha(path) for case,path in fixture_paths.items()},
     "additional_fixture_definitions": {"prepend-2000": "left=list(range(2000)); right=[-1]+left", "unchanged-2000":"left=list(range(2000)); right=left"},
