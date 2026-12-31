@@ -250,7 +250,10 @@ fn array_layout(
         let current = source.get(index).ok_or_else(|| {
             Error::new(&pointer(path, index), "original array index out of bounds")
         })?;
-        if strict && (change[2] == json!(0) || change[0] != json!("")) && *current != change[0] {
+        if strict
+            && (delta::is_marker(&change[2], 0) || change[0] != json!(""))
+            && *current != change[0]
+        {
             return Err(Error::new(
                 &pointer(path, index),
                 "array operation old value does not match",
@@ -465,7 +468,7 @@ pub(crate) fn invert(change: &Value, path: &str) -> Result<Value, Error> {
             let mut result = Map::new();
             result.insert("_t".into(), json!("a"));
             for (&old, child) in &parts.removals {
-                if child[2] == json!(3) {
+                if delta::is_marker(&child[2], 3) {
                     let new = delta::target(&child[1], path)?;
                     let moved_value = if child[0] != json!("") {
                         if let Some(edit) = parts.changes.get(&new) {
