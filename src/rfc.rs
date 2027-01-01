@@ -1,3 +1,5 @@
+mod guarded_output;
+use guarded_output::{guard, guard_generated};
 mod pointer_costs;
 mod rationalize_parents;
 mod scalar_costs;
@@ -58,7 +60,7 @@ pub(crate) fn optimize(
         patch = rationalize(left, right, patch, options.tests)?;
     }
     if options.tests {
-        patch = guard(left.clone(), patch)?;
+        patch = guard_generated(left, patch)?;
     }
     Ok(patch)
 }
@@ -1563,31 +1565,6 @@ fn invalidate_guards(shadow: &Value, op: &PatchOperation, tested: &mut BTreeSet<
             }
         }
     }
-}
-
-fn guard(mut shadow: Value, patch: Patch) -> Result<Patch, Error> {
-    let mut output = Vec::new();
-    let mut tested = BTreeSet::new();
-    for (index, op) in patch.0.into_iter().enumerate() {
-        for (path, value) in unique_guard_values(&shadow, &op, &mut tested)?
-            .into_iter()
-            .flatten()
-        {
-            // Keep the existing payload serialization, including Number's
-            // normalization, without building and dismantling an outer map.
-            let value = crate::export::copy_addition(value);
-            let path = json_patch::jsonptr::PointerBuf::parse(path)
-                .map_err(|error| Error::new("", error.to_string()))?;
-            output.push(PatchOperation::Test(json_patch::TestOperation {
-                path,
-                value,
-            }));
-        }
-        invalidate_guards(&shadow, &op, &mut tested);
-        crate::apply_json_patch_step(&mut shadow, &op, index)?;
-        output.push(op);
-    }
-    Ok(Patch(output))
 }
 
 #[cfg(test)]
