@@ -75,3 +75,36 @@ fn move_workspace_preserves_move_and_non_move_exports() {
         );
     }
 }
+
+#[test]
+fn insert_delete_only_export_skips_survivor_mapping() {
+    let source = Value::Array(vec![Value::Null; LEN]);
+    let mut counts = Vec::new();
+    for (change, expected) in [
+        (
+            json!({"_t":"a","1025":[true]}),
+            json!([{"op":"add","path":"/1025","value":true}]),
+        ),
+        (
+            json!({"_t":"a","_1":[null,0,0]}),
+            json!([{"op":"remove","path":"/1"}]),
+        ),
+        (
+            json!({"_t":"a","_1":[null,0,0],"_1024":[null,0,0],"0":[true],"500":[false]}),
+            json!([{"op":"remove","path":"/1024"},{"op":"remove","path":"/1"},
+                {"op":"add","path":"/0","value":true},{"op":"add","path":"/500","value":false}]),
+        ),
+    ] {
+        let delta = Delta::from_value(change).unwrap();
+        COUNTS.set(Some((0, 0)));
+        let patch = delta.to_json_patch(&source).unwrap();
+        let (width, bytes) = COUNTS.replace(None).unwrap();
+        assert_eq!(serde_json::to_value(&patch).unwrap(), expected);
+        let mut actual = source.clone();
+        json_patch::patch(&mut actual, &patch).unwrap();
+        assert_eq!(actual, palim::patch(&source, &delta).unwrap());
+        eprintln!("insert/delete array-width allocations={width}; requested bytes={bytes}");
+        counts.push(width);
+    }
+    assert_eq!(counts, [0, 0, 0]);
+}
