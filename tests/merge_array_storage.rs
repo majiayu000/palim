@@ -76,3 +76,56 @@ fn array_replacement_keeps_exact_patch_semantics() {
     assert_eq!(original, json!([2]));
     assert_eq!(original.as_array().unwrap().capacity(), 1);
 }
+
+#[test]
+fn full_array_reuses_equal_byte_string_payloads() {
+    let mut records: Vec<Value> = (0..64).map(|_| Value::String("é".repeat(32768))).collect();
+    let next: Vec<Value> = (0..64)
+        .map(|i| {
+            Value::String(if i % 2 == 0 {
+                "é".repeat(32768)
+            } else {
+                "A".repeat(65536)
+            })
+        })
+        .collect();
+    records.shrink_to_fit();
+    assert_eq!(records.capacity(), records.len());
+    let mut document = json!({"keep":true});
+    document["records"] = Value::Array(records);
+    let mut patch = json!({});
+    patch["records"] = Value::Array(next);
+    LARGE.with(|count| count.set(Some(0)));
+    merge_patch_in_place(&mut document, &patch).unwrap();
+    let count = LARGE.with(|count| count.replace(None)).unwrap();
+    assert_eq!(document["records"], patch["records"]);
+    assert_eq!(document["keep"], true);
+    println!("large string allocations: {count}");
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn mixed_array_replaces_objects_and_releases_spare_string_capacity() {
+    let mut spare = String::with_capacity(65536);
+    spare.push_str("old");
+    let mut document = Value::Array(vec![
+        Value::String(spare),
+        json!("é"),
+        json!("long"),
+        json!("x"),
+        json!({"discard":true}),
+        json!(["old"]),
+        json!(true),
+        json!("before"),
+    ]);
+    let patch = json!(["new","ab","x","long",{"literal":null},[null],"after",null]);
+    merge_patch_in_place(&mut document, &patch).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&document).unwrap(),
+        serde_json::to_vec(&patch).unwrap()
+    );
+    let Value::String(first) = &document[0] else {
+        unreachable!()
+    };
+    assert!(first.capacity() < 65536);
+}
