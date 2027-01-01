@@ -124,3 +124,33 @@ fn descendant_guard_lookups_borrow_the_prefix() {
     // operation and one for its parent. Allow slack for fixed overhead.
     assert!(together <= separate + 3 * N, "{together} vs {separate}");
 }
+
+#[test]
+fn guarded_leaf_edits_skip_unrelated_document_copies() {
+    use palim::{JsonPatchOptions, apply_json_patch, diff_json_patch};
+
+    let left = json!({
+        "attachment": "x".repeat(512 * 1024),
+        "settings": {"a/b~": false, "": 1, "owner": null},
+    });
+    let mut right = left.clone();
+    right["settings"] = json!({"a/b~": true, "": 2, "owner": "sam"});
+    let options = JsonPatchOptions {
+        factorize: false,
+        rationalize: false,
+        tests: true,
+    };
+    LARGE.set(Some(0));
+    let forward = diff_json_patch(&left, &right, &options).unwrap();
+    let large = LARGE.replace(None).unwrap();
+    assert_eq!(forward.0.len(), 6);
+    assert_eq!(apply_json_patch(&left, &forward).unwrap(), right);
+    let undo = invert_json_patch(&left, &forward).unwrap();
+    assert_eq!(apply_json_patch(&right, &undo).unwrap(), left);
+    for key in ["a/b~", "", "owner"] {
+        let mut drift = left.clone();
+        drift["settings"][key] = json!("unexpected");
+        assert!(apply_json_patch(&drift, &forward).is_err());
+    }
+    assert_eq!(large, 0, "unrelated attachment copies");
+}
