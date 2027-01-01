@@ -61,3 +61,43 @@ fn multi_edit_copy_costs_do_not_materialize_long_pointer_bounds() {
     eprintln!("copy optimization large pointer allocations={count}");
     assert!(count <= 40, "observed {count} large allocations");
 }
+
+#[test]
+fn indexing_removed_subtrees_reuses_replay_storage() {
+    let left = json!({"a/b~": {"records": ["x".repeat(128 * 1024), "y".repeat(128 * 1024)]}});
+    let options = JsonPatchOptions {
+        factorize: true,
+        rationalize: false,
+        tests: false,
+    };
+
+    // No move matches. Only the replay document needs the two large strings.
+    let right = json!({"dest": 1});
+    LARGE.set(Some(0));
+    let patch = diff_json_patch(&left, &right, &options).unwrap();
+    let count = LARGE.replace(None).unwrap();
+    assert_eq!(apply_json_patch(&left, &patch).unwrap(), right);
+    assert_eq!(
+        serde_json::to_value(&patch).unwrap(),
+        json!([
+            {"op":"remove","path":"/a~1b~0"},
+            {"op":"add","path":"/dest","value":1}
+        ])
+    );
+    eprintln!("move index large allocations={count}");
+    assert!(count <= 2, "observed {count} large allocations");
+}
+
+#[test]
+fn removed_subtree_still_matches_a_move() {
+    let left = json!({"a/b~": {"records": [1, null, "example"]}});
+    let right = json!({"dest": left["a/b~"]});
+    let patch = diff_json_patch(&left, &right, &JsonPatchOptions::default()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&patch).unwrap(),
+        json!([
+            {"op":"move","from":"/a~1b~0","path":"/dest"}
+        ])
+    );
+    assert_eq!(apply_json_patch(&left, &patch).unwrap(), right);
+}

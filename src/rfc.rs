@@ -323,9 +323,9 @@ fn factorize(left: &Value, right: &Value, mut patch: Patch) -> Result<Patch, Err
         let mut removed: HashMap<Value, VecDeque<(usize, String)>> = HashMap::new();
         for (index, op) in patch.0.iter().enumerate() {
             if let PatchOperation::Remove(op) = op {
-                if let Ok(value) = op.path.resolve(&shadow) {
+                if let Ok(value) = op.path.resolve_mut(&mut shadow) {
                     removed
-                        .entry(value.clone())
+                        .entry(value.take())
                         .or_default()
                         .push_back((index, op.path.to_string()));
                 }
