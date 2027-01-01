@@ -1532,9 +1532,9 @@ fn forget_guards(tested: &mut BTreeSet<String>, path: &str, inclusive: bool) {
     if inclusive {
         tested.remove(path);
     }
-    let prefix = format!("{path}/");
+    let prefix = [path, "/"].concat();
     let descendants: Vec<_> = tested
-        .range(prefix.clone()..)
+        .range::<String, _>(&prefix..)
         .take_while(|candidate| candidate.starts_with(&prefix))
         .cloned()
         .collect();

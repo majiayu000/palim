@@ -85,3 +85,42 @@ fn guards_reuse_owned_replacement_payloads() {
         "{forward_large}, {inverse_large}"
     );
 }
+
+#[test]
+fn descendant_guard_lookups_borrow_the_prefix() {
+    use palim::{JsonPatchOptions, apply_json_patch, diff_json_patch};
+
+    const N: usize = 32;
+    let measure = |keys: &[&str]| {
+        let mut left = json!({});
+        let mut right = json!({});
+        for key in keys {
+            left[*key] = json!([]);
+            right[*key] = json!((0..N).collect::<Vec<_>>());
+        }
+        let options = JsonPatchOptions {
+            factorize: false,
+            rationalize: false,
+            tests: true,
+        };
+        LARGE.with(|count| count.set(Some(0)));
+        let patch = diff_json_patch(&left, &right, &options).unwrap();
+        let large = LARGE.with(|count| count.replace(None)).unwrap();
+        assert_eq!(patch.0.len(), keys.len() * (N + 1));
+        assert_eq!(apply_json_patch(&left, &patch).unwrap(), right);
+        for key in keys {
+            let mut drift = left.clone();
+            drift[*key] = json!([1]);
+            assert!(apply_json_patch(&drift, &patch).is_err());
+        }
+        large
+    };
+
+    let a = format!("a/~{}", "x".repeat(64 * 1024));
+    let b = format!("{a}-");
+    let separate = measure(&[&a]) + measure(&[&b]);
+    let together = measure(&[&a, &b]);
+    // Only the second array needs multi-guard searches, one for the
+    // operation and one for its parent. Allow slack for fixed overhead.
+    assert!(together <= separate + 3 * N, "{together} vs {separate}");
+}
