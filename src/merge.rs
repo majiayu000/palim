@@ -142,30 +142,11 @@ fn apply(target: &mut Value, patch: &Value) {
                 return;
             }
         }
-        // Equal-size arrays with a full backing vector can replace each
-        // element exactly while reusing the outer allocation. Do not retain
-        // excess capacity or alter shorter/longer replacement behavior.
         if let (Value::Array(current), Value::Array(next)) = (&mut *target, patch) {
-            if current.len() == next.len() && current.capacity() == current.len() {
-                // Array elements are literal replacements, not recursive
-                // merge patches. Reuse full string buffers only; never keep
-                // spare capacity from an oversized previous element.
-                for (slot, replacement) in current.iter_mut().zip(next) {
-                    match (slot, replacement) {
-                        (Value::String(old), Value::String(new))
-                            if old.len() == new.len() && old.capacity() == old.len() =>
-                        {
-                            if old != new {
-                                old.clone_from(new);
-                            }
-                        }
-                        (slot, value) => slot.clone_from(value),
-                    }
-                }
-                return;
-            }
+            replace_array(current, next);
+        } else {
+            *target = patch.clone();
         }
-        *target = patch.clone();
         return;
     };
     if !target.is_object() {
@@ -182,6 +163,29 @@ fn apply(target: &mut Value, patch: &Value) {
                 apply(&mut value, change);
                 values.insert(key.clone(), value);
             }
+        }
+    }
+}
+
+// RFC 7396 replaces arrays wholesale. Reuse exact-fit storage down through
+// nested rows, but never interpret an object inside an array as a patch.
+// Both inputs have already passed the depth check.
+fn replace_array(current: &mut Vec<Value>, next: &[Value]) {
+    if current.len() != next.len() || current.capacity() != current.len() {
+        *current = next.to_vec();
+        return;
+    }
+    for (slot, replacement) in current.iter_mut().zip(next) {
+        match (slot, replacement) {
+            (Value::Array(old), Value::Array(new)) => replace_array(old, new),
+            (Value::String(old), Value::String(new))
+                if old.len() == new.len() && old.capacity() == old.len() =>
+            {
+                if old != new {
+                    old.clone_from(new);
+                }
+            }
+            (slot, value) => slot.clone_from(value),
         }
     }
 }

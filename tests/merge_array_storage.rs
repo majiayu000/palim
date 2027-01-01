@@ -129,3 +129,41 @@ fn mixed_array_replaces_objects_and_releases_spare_string_capacity() {
     };
     assert!(first.capacity() < 65536);
 }
+
+#[test]
+fn matrix_replacement_reuses_full_row_buffers() {
+    let mut matrix = Value::Array(vec![Value::Array(vec![Value::Bool(false); 4096]); 32]);
+    let patch = Value::Array(vec![Value::Array(vec![Value::Bool(true); 4096]); 32]);
+    let rows = matrix.as_array().unwrap();
+    assert_eq!(rows.capacity(), rows.len());
+    for row in rows {
+        let values = row.as_array().unwrap();
+        assert_eq!(values.capacity(), values.len());
+    }
+    LARGE.with(|count| count.set(Some(0)));
+    merge_patch_in_place(&mut matrix, &patch).unwrap();
+    let count = LARGE.with(|count| count.replace(None)).unwrap();
+    assert_eq!(matrix, patch);
+    println!("large row allocations: {count}");
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn ragged_rows_replace_objects_literally_and_release_spare_capacity() {
+    let mut spare = Vec::with_capacity(4096);
+    spare.push(json!("old"));
+    let mut matrix = Value::Array(vec![
+        Value::Array(spare),
+        json!([{"discard":true}, ["é", "x"]]),
+        json!([1, 2]),
+        json!([]),
+        json!(false),
+    ]);
+    let patch = json!([["new"], [{"literal":null}, ["ab", null]], [3], [null, 4], [5]]);
+    merge_patch_in_place(&mut matrix, &patch).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&matrix).unwrap(),
+        serde_json::to_vec(&patch).unwrap()
+    );
+    assert_eq!(matrix[0].as_array().unwrap().capacity(), 1);
+}
