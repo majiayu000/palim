@@ -61,7 +61,7 @@ pub(crate) fn is_array(map: &Map<String, Value>) -> bool {
 // Borrow the fixed wire markers instead, retaining Value's exact equality
 // semantics (including its distinction between numeric spellings).
 #[cfg(feature = "exact-numbers")]
-fn is_marker(value: &Value, marker: usize) -> bool {
+pub(super) fn is_marker(value: &Value, marker: usize) -> bool {
     use std::sync::LazyLock;
     static MARKERS: LazyLock<[Value; 4]> =
         LazyLock::new(|| [json!(0), json!(1), json!(2), json!(3)]);
@@ -69,7 +69,7 @@ fn is_marker(value: &Value, marker: usize) -> bool {
 }
 
 #[cfg(not(feature = "exact-numbers"))]
-fn is_marker(value: &Value, marker: usize) -> bool {
+pub(super) fn is_marker(value: &Value, marker: usize) -> bool {
     value == &json!(marker)
 }
 
@@ -200,7 +200,7 @@ pub(crate) fn parts<'a>(map: &'a Map<String, Value>, path: &str) -> Result<Array
         if let Some(old) = key.strip_prefix('_') {
             let old = index(old, "").map_err(at_index)?;
             result.removals.insert(old, value);
-            if value.get(2) == Some(&json!(3)) {
+            if value.get(2).is_some_and(|marker| is_marker(marker, 3)) {
                 result
                     .moves
                     .insert(target(&value[1], "").map_err(at_index)?, old);
