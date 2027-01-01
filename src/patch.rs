@@ -1,6 +1,5 @@
 use crate::{Error, delta, pointer, text};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
 
 pub(crate) fn apply(left: &Value, change: &Value, strict: bool) -> Result<Value, Error> {
     apply_borrowed(left, change, strict, None)
@@ -396,28 +395,33 @@ fn array_owned(
         }
         return Ok(source);
     }
-    let mut slots: Vec<Option<Value>> = source.into_iter().map(Some).collect();
-    let mut moved = BTreeMap::new();
-    for (&new, &old) in &parts.moves {
-        let value = slots[old]
-            .take()
-            .ok_or_else(|| Error::new(path, "duplicate move source"))?;
-        moved.insert(new, value);
+    // Every move has a unique original index in removals. Skip those
+    // indices when walking survivors and take moved values directly from
+    // the validated source, without building another map of payloads.
+    let mut source = source;
+    if parts.removals.len() > parts.moves.len() {
+        for (&old, edit) in &parts.removals {
+            if delta::is_marker(&edit[2], 0) {
+                source[old] = Value::Null;
+            }
+        }
     }
-    for &old in parts.removals.keys() {
-        slots[old].take();
-    }
-    let mut survivors = slots.into_iter().flatten();
+    let mut removals = parts.removals.keys().copied().peekable();
+    let mut survivors = (0..source.len()).filter(|index| removals.next_if_eq(index).is_none());
+    let mut moves = parts.moves.into_iter().peekable();
     let mut result = Vec::with_capacity(len);
     for index in 0..len {
         let base = if let Some(added) = parts.additions.get(&index) {
             (*added).clone()
-        } else if let Some(value) = moved.remove(&index) {
-            value
         } else {
-            survivors
-                .next()
-                .ok_or_else(|| Error::new(path, "array delta leaves an unfilled position"))?
+            let original = if let Some((_, old)) = moves.next_if(|(target, _)| *target == index) {
+                old
+            } else {
+                survivors
+                    .next()
+                    .ok_or_else(|| Error::new(path, "array delta leaves an unfilled position"))?
+            };
+            source[original].take()
         };
         let value = if let Some(child) = parts.changes.get(&index) {
             apply_node_owned(Some(base), child, &pointer(path, index), strict, fuzzy)?.ok_or_else(
