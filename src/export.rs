@@ -5,10 +5,12 @@ use json_patch::{
 };
 use serde_json::{Value, json};
 
+mod array;
 mod direct;
 mod disjoint;
 mod number;
 
+use array::{emit_additions, emit_removals};
 pub(crate) use direct::direct_patch;
 pub(crate) use disjoint::disjoint_array_patch;
 use disjoint::replace_disjoint;
@@ -229,16 +231,16 @@ fn walk(
                 return Ok(());
             }
             let has_moves = !parts.moves.is_empty();
+            emit_removals(&parts, path, out);
+            // Removals use original indices and additions use final indices.
+            // Only moves and edits need to locate a surviving item.
+            if !has_moves && parts.changes.is_empty() {
+                emit_additions(&parts, path, out);
+                return Ok(());
+            }
             let mut removed = vec![false; source.len()];
             for &old in parts.removals.keys() {
                 removed[old] = true;
-            }
-            for (&old, change) in parts.removals.iter().rev() {
-                if change[2] == json!(0) {
-                    out.push(PatchOperation::Remove(RemoveOperation {
-                        path: child(path, old),
-                    }));
-                }
             }
             let mut remaining = (0..source.len()).filter(|&old| !removed[old]);
             let mut desired = Vec::new();
@@ -319,12 +321,7 @@ fn walk(
                     }
                 }
             }
-            for (&new, value) in &parts.additions {
-                out.push(PatchOperation::Add(AddOperation {
-                    path: child(path, new),
-                    value: (*value).clone(),
-                }));
-            }
+            emit_additions(&parts, path, out);
             for (&new, change) in &parts.changes {
                 let old = old_at_target[new]
                     .ok_or_else(|| Error::new(path.as_str(), "cannot modify an added item"))?;
