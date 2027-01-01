@@ -147,7 +147,21 @@ fn apply(target: &mut Value, patch: &Value) {
         // excess capacity or alter shorter/longer replacement behavior.
         if let (Value::Array(current), Value::Array(next)) = (&mut *target, patch) {
             if current.len() == next.len() && current.capacity() == current.len() {
-                current.clone_from(next);
+                // Array elements are literal replacements, not recursive
+                // merge patches. Reuse full string buffers only; never keep
+                // spare capacity from an oversized previous element.
+                for (slot, replacement) in current.iter_mut().zip(next) {
+                    match (slot, replacement) {
+                        (Value::String(old), Value::String(new))
+                            if old.len() == new.len() && old.capacity() == old.len() =>
+                        {
+                            if old != new {
+                                old.clone_from(new);
+                            }
+                        }
+                        (slot, value) => slot.clone_from(value),
+                    }
+                }
                 return;
             }
         }
