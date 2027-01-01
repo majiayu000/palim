@@ -356,9 +356,9 @@ fn array_owned(
     strict: bool,
     fuzzy: Option<&crate::TextPatchOptions>,
 ) -> Result<Vec<Value>, Error> {
-    // Without insertions or moves, compact the owned buffer in place before
-    // applying edits at their validated target indices.
-    if parts.moves.is_empty() && parts.additions.is_empty() {
+    // Compact in place for deletions. With insertions, reuse the buffer
+    // only for an exact fit: no growth or retention of spare capacity.
+    if parts.moves.is_empty() && (parts.additions.is_empty() || source.capacity() == len) {
         let mut source = source;
         if !parts.removals.is_empty() {
             let mut removals = parts.removals.keys().copied().peekable();
@@ -371,6 +371,22 @@ fn array_owned(
                 index += 1;
                 keep
             });
+        }
+        if !parts.additions.is_empty() {
+            // Fill backwards so each survivor moves at most once, into
+            // a vacant slot. The prefix before the first addition stays put.
+            let mut read = source.len();
+            source.resize(len, Value::Null);
+            let mut write = len;
+            for (index, added) in parts.additions.into_iter().rev() {
+                while write > index + 1 {
+                    read -= 1;
+                    write -= 1;
+                    source.swap(read, write);
+                }
+                source[index] = added.clone();
+                write = index;
+            }
         }
         for (index, child) in parts.changes {
             let at = pointer(path, index);
