@@ -291,12 +291,9 @@ fn array_borrowed(
 ) -> Result<Vec<Value>, Error> {
     let parts = delta::parts(change, path)?;
     let len = array_layout(source, &parts, path, strict)?;
-    if !parts.moves.is_empty() {
-        return array_owned(source.to_vec(), parts, len, path, strict, fuzzy);
-    }
-    // Original removals, insertions and target edits are already validated.
-    // Copy only surviving and added payloads. Read from the original array
-    // lazily so insertions don't force a clone of a value we delete or replace.
+    // Moves are already excluded from survivors by their removal entries.
+    // Borrow them directly from validated source indices, so edits at their
+    // destinations need not clone data that is about to be discarded.
     let mut result = Vec::with_capacity(len);
     let mut removals = parts.removals.keys().copied().peekable();
     let mut survivors = source.iter().enumerate().filter_map(|(index, value)| {
@@ -308,6 +305,7 @@ fn array_borrowed(
         }
     });
     let mut additions = parts.additions.into_iter().peekable();
+    let mut moves = parts.moves.into_iter().peekable();
     let mut changes = parts.changes.into_iter().peekable();
     for target in 0..len {
         if additions.peek().is_some_and(|(i, _)| *i == target) {
@@ -315,9 +313,13 @@ fn array_borrowed(
             result.push(added.clone());
             continue;
         }
-        let value = survivors
-            .next()
-            .ok_or_else(|| Error::new(path, "array delta leaves an unfilled position"))?;
+        let value = if let Some((_, original)) = moves.next_if(|(i, _)| *i == target) {
+            &source[original]
+        } else {
+            survivors
+                .next()
+                .ok_or_else(|| Error::new(path, "array delta leaves an unfilled position"))?
+        };
         let value = if changes.peek().is_some_and(|(i, _)| *i == target) {
             let (_, child) = changes.next().unwrap();
             let at = pointer(path, target);

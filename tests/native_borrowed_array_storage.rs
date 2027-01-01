@@ -244,3 +244,82 @@ fn borrowed_array_insertion_controls_match_owned() {
         assert_eq!((a.path, a.message), (b.path, b.message));
     }
 }
+
+#[test]
+fn borrowed_array_moves_copy_only_retained_payloads() {
+    let source = json!([
+        "a".repeat(SIZE),
+        "b".repeat(SIZE),
+        "c".repeat(SIZE),
+        "d".repeat(SIZE + 1),
+        "tail"
+    ]);
+    // Two crossing moves, one with a replacement, plus a deletion, an
+    // insertion and a replacement of a survivor at its shifted position.
+    let delta = Delta::from_value(json!({
+        "_t":"a", "_0":[source[0],3,3], "_1":[source[1],0,0], "_3":["",0,3],
+        "1":["new"], "2":[source[2],false], "3":[source[0],true]
+    }))
+    .unwrap();
+    let expected = json!([source[3], "new", false, true, "tail"]);
+    let forward = delta.to_forward_only();
+    let options = TextPatchOptions::default();
+    let modes = [
+        track(|| patch(&source, &delta)),
+        track(|| patch_fuzzy(&source, &delta, &options)),
+        track(|| forward.patch(&source)),
+    ];
+    let counts = modes.each_ref().map(|(_, count)| *count);
+    for (result, (requests, bytes)) in modes {
+        assert_eq!(result.unwrap(), expected);
+        eprintln!("mixed move large allocations {requests}, bytes {bytes}");
+    }
+    assert_eq!(patch_owned(source.clone(), &delta).unwrap(), expected);
+    assert_eq!(palim::unpatch(&expected, &delta).unwrap(), source);
+    assert_eq!(counts, [(1, SIZE + 1); 3]);
+}
+
+#[test]
+fn borrowed_array_move_edits_follow_target_coordinates() {
+    for from in 0..4 {
+        for to in 0..4 {
+            for edited in 0..4 {
+                let source = json!([{"a/~":0},{"a/~":1},{"a/~":2},{"a/~":3}]);
+                let mut rows = source.as_array().unwrap().clone();
+                let moved = rows.remove(from);
+                rows.insert(to, moved);
+                let delta = Delta::from_value(json!({
+                    "_t":"a", (format!("_{from}")):[source[from],to,3],
+                    (edited.to_string()):{"a/~":[rows[edited]["a/~"],99]}
+                }))
+                .unwrap();
+                rows[edited]["a/~"] = json!(99);
+                let actual = patch(&source, &delta).unwrap();
+                assert_eq!(actual, Value::Array(rows));
+                assert_eq!(
+                    actual.to_string(),
+                    patch_owned(source.clone(), &delta).unwrap().to_string()
+                );
+                assert_eq!(actual, delta.to_forward_only().patch(&source).unwrap());
+                assert_eq!(palim::unpatch(&actual, &delta).unwrap(), source);
+            }
+        }
+    }
+
+    let source = json!([{"a/~":0},1,2]);
+    for (raw, path) in [
+        (
+            json!({"_t":"a","_0":["",2,3],"2":{"a/~":[9,10]}}),
+            "/2/a~1~0",
+        ),
+        (json!({"_t":"a","_0":[true,2,3]}), "/0"),
+        (json!({"_t":"a","_3":["",1,3]}), "/3"),
+        (json!({"_t":"a","_0":["",4,3]}), "/4"),
+    ] {
+        let delta = Delta::from_value(raw).unwrap();
+        let a = patch(&source, &delta).unwrap_err();
+        let b = patch_owned(source.clone(), &delta).unwrap_err();
+        assert_eq!(a.path, path);
+        assert_eq!((a.path, a.message), (b.path, b.message));
+    }
+}
