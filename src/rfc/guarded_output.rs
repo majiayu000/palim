@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub(super) fn guard_generated(left: &Value, patch: Patch) -> Result<Patch, Error> {
-    if let Some(originals) = scalar_replacement_sources(left, &patch) {
+    if let Some(originals) = replacement_sources(left, &patch) {
         let mut output = Vec::with_capacity(patch.0.len() * 2);
         for (op, original) in patch.0.into_iter().zip(originals) {
             output.push(PatchOperation::Test(json_patch::TestOperation {
@@ -22,8 +22,24 @@ pub(super) fn guard_generated(left: &Value, patch: Patch) -> Result<Patch, Error
 // Distinct scalar leaves cannot be ancestors of each other. Replacing
 // them with scalars neither shifts indices nor increases the checked input
 // depth, so each guard reads the original value. All other cases retain
-// sequential replay, including repeated writes and container snapshots.
-fn scalar_replacement_sources<'a>(left: &'a Value, patch: &Patch) -> Option<Vec<&'a Value>> {
+// sequential replay, including repeated writes and overlapping containers.
+// A single replacement is also independent of replay, even when its source
+// or payload is a container: resolve the original slot and bound the inserted
+// subtree by the same depth limit. Leave failures to the normal replay so its
+// error reporting and ordering remain unchanged.
+fn replacement_sources<'a>(left: &'a Value, patch: &Patch) -> Option<Vec<&'a Value>> {
+    if let [PatchOperation::Replace(edit)] = patch.0.as_slice() {
+        let old = edit.path.resolve(left).ok()?;
+        let path_depth = edit
+            .path
+            .as_str()
+            .bytes()
+            .filter(|byte| *byte == b'/')
+            .count();
+        let remaining = 128usize.checked_sub(path_depth)?;
+        crate::delta::measure_depth(&edit.value, remaining).ok()?;
+        return Some(vec![old]);
+    }
     if !patch.0.iter().all(|op| {
         matches!(op, PatchOperation::Replace(edit)
         if !edit.value.is_object() && !edit.value.is_array())
