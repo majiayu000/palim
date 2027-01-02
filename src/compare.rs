@@ -7,6 +7,9 @@ use std::{
     sync::Arc,
 };
 
+mod index_queue;
+use index_queue::IndexQueue;
+
 /// Return false to exclude a node, including root, array items and absent values.
 pub type CompareNodeFilter = crate::NodeFilter;
 /// Return Some to decide equality of a node, or None to use normal comparison.
@@ -521,7 +524,7 @@ impl Context<'_> {
                 _ => true,
             })
         {
-            let mut keys = HashMap::<ScalarKey<'_>, VecDeque<usize>>::new();
+            let mut keys = HashMap::<ScalarKey<'_>, IndexQueue>::new();
             for (i, value) in a.iter().enumerate() {
                 self.visit_child(path, i)?;
                 if let Value::Number(number) = value {
@@ -537,14 +540,14 @@ impl Context<'_> {
                 }
                 result.push(
                     keys.get_mut(&scalar_key(value))
-                        .and_then(VecDeque::pop_front),
+                        .and_then(IndexQueue::pop_front),
                 );
             }
             return Ok(result);
         }
         if let Some(hash) = &self.options.object_hash {
             let hash = Arc::clone(hash);
-            let mut keys = HashMap::<String, VecDeque<usize>>::new();
+            let mut keys = HashMap::<String, IndexQueue>::new();
             let mut unkeyed_left = Vec::new();
             for (i, value) in a.iter().enumerate() {
                 self.visit_child(path, i)?;
@@ -565,7 +568,7 @@ impl Context<'_> {
                     .then(|| hash(value, j))
                     .flatten()
                 {
-                    pairs[j] = keys.get_mut(&key).and_then(VecDeque::pop_front);
+                    pairs[j] = keys.get_mut(&key).and_then(IndexQueue::pop_front);
                 } else {
                     unkeyed_right.push(j);
                 }
