@@ -141,7 +141,11 @@ fn node_changed(
             json!([text::diff(a, b, path)?, 0, 2])
         }
         _ if options.node_filter.is_some() && (right.is_object() || right.is_array()) => {
-            json!([left, project_present(Some(left), right, options, path)])
+            // Normalize and move the owned projection after converting the old value.
+            let old = json!(left);
+            let mut projected = project_present(Some(left), right, options, path);
+            crate::export::normalize_addition(&mut projected);
+            Value::Array(vec![old, projected])
         }
         _ => Value::Array(vec![left.clone(), right.clone()]),
     };
