@@ -5,7 +5,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub(super) fn guard_generated(left: &Value, patch: Patch) -> Result<Patch, Error> {
-    if let Some(originals) = replacement_sources(left, &patch) {
+    if let Some(originals) =
+        replacement_sources(left, &patch).or_else(|| removal_sources(left, &patch))
+    {
         let mut output = Vec::with_capacity(patch.0.len() * 2);
         for (op, original) in patch.0.into_iter().zip(originals) {
             output.push(PatchOperation::Test(json_patch::TestOperation {
@@ -60,6 +62,52 @@ fn replacement_sources<'a>(left: &'a Value, patch: &Patch) -> Option<Vec<&'a Val
         .collect()
 }
 
+// Removing disjoint object members neither shifts array positions nor
+// changes any other removed member. Resolve every original guard source
+// before emitting anything. Pointer identity also rules out aliasing,
+// repeated removals and ancestor/descendant pairs.
+fn removal_sources<'a>(left: &'a Value, patch: &Patch) -> Option<Vec<&'a Value>> {
+    if !patch
+        .0
+        .iter()
+        .all(|op| matches!(op, PatchOperation::Remove(_)))
+    {
+        return None;
+    }
+    let mut removed = HashSet::new();
+    let originals: Vec<_> = patch
+        .0
+        .iter()
+        .map(|op| {
+            let path = op.path();
+            if !path.parent()?.resolve(left).ok()?.is_object() {
+                return None;
+            }
+            let old = path.resolve(left).ok()?;
+            removed.insert(std::ptr::from_ref(old)).then_some(old)
+        })
+        .collect::<Option<_>>()?;
+    for op in &patch.0 {
+        // Walk once from root to leaf, using jsonptr's own token decode
+        // and array index rules. Checking the current node before consuming
+        // each token checks all ancestors, not the removal target itself.
+        let mut value = left;
+        for token in op.path().tokens() {
+            if removed.contains(&std::ptr::from_ref(value)) {
+                return None;
+            }
+            value = match value {
+                Value::Object(object) => object.get(token.decoded().as_ref())?,
+                Value::Array(array) => {
+                    array.get(token.to_index().ok()?.for_len(array.len()).ok()?)?
+                }
+                _ => return None,
+            };
+        }
+    }
+    Some(originals)
+}
+
 pub(super) fn guard(mut shadow: Value, patch: Patch) -> Result<Patch, Error> {
     let mut output = Vec::new();
     let mut tested = BTreeSet::new();
@@ -108,6 +156,38 @@ mod tests {
             let expected = guard(left.clone(), edits.clone());
             let actual = optimize(&left, &Value::Null, edits, &options);
             assert_eq!(actual, expected, "{second}");
+        }
+    }
+
+    #[test]
+    fn removal_guard_paths_match_sequential_replay() {
+        let left = json!({"a/~":{"x":1,"y":2},"arr":[{"x":3},{"x":4}], "": {"x":5}});
+        for paths in [
+            vec!["/a~1~0/x", "/a~1~0/y"],
+            vec!["/a~1~0", "/a~1~0/x"],
+            vec!["/a~1~0/x", "/a~1~0"],
+            vec!["/a~1~0/x", "/a~1~0/x"],
+            vec!["/arr/0", "/arr/0/x"],
+            vec!["/arr/0/x", "/arr/1/x"],
+            vec!["/arr/0", "/arr/1"],
+            vec!["/arr/01/x", "/arr/1/x"],
+            vec!["/arr/-/x", "/arr/1/x"],
+            vec!["//x", "/a~1~0/y"],
+            vec!["/missing", "/a~1~0/x"],
+            vec![""],
+        ] {
+            let edits = serde_json::from_value::<Patch>(Value::Array(
+                paths
+                    .iter()
+                    .map(|path| json!({"op":"remove","path":path}))
+                    .collect(),
+            ))
+            .unwrap();
+            assert_eq!(
+                guard_generated(&left, edits.clone()),
+                guard(left.clone(), edits),
+                "{paths:?}"
+            );
         }
     }
 }
