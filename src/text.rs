@@ -102,18 +102,38 @@ fn write_coord(result: &mut String, start: usize, length: usize) {
     }
     .expect("formatting into a String cannot fail");
 }
+fn write_header(
+    result: &mut String,
+    start_old: usize,
+    len_old: usize,
+    start_new: usize,
+    len_new: usize,
+) {
+    result.push_str("@@ -");
+    write_coord(result, start_old, len_old);
+    result.push_str(" +");
+    write_coord(result, start_new, len_new);
+    result.push_str(" @@\n");
+}
+
+fn write_op(result: &mut String, op: char, text: &str) {
+    result.push(op);
+    result.extend(utf8_percent_encode(text, ENCODE));
+    result.push('\n');
+}
+
 fn render(patches: &[TextPatch]) -> String {
     let mut result = String::new();
     for patch in patches {
-        result.push_str("@@ -");
-        write_coord(&mut result, patch.start_old, patch.len_old);
-        result.push_str(" +");
-        write_coord(&mut result, patch.start_new, patch.len_new);
-        result.push_str(" @@\n");
+        write_header(
+            &mut result,
+            patch.start_old,
+            patch.len_old,
+            patch.start_new,
+            patch.len_new,
+        );
         for (op, text) in &patch.ops {
-            result.push(*op);
-            result.extend(utf8_percent_encode(text, ENCODE));
-            result.push('\n');
+            write_op(&mut result, *op, text);
         }
     }
     result
@@ -415,12 +435,51 @@ pub(crate) fn diff(old: &str, new: &str, path: &str) -> Result<String, Error> {
         .map_or(tail, |(i, _)| i);
     let changed_old = &old[head..old.len() - tail];
     let changed_new = &new[head..new.len() - tail];
-    let a: Vec<char> = old[window_start..old.len() - tail + context_end]
-        .chars()
-        .collect();
-    let b: Vec<char> = new[window_start..new.len() - tail + context_end]
-        .chars()
-        .collect();
+    let old_window = &old[window_start..old.len() - tail + context_end];
+    let new_window = &new[window_start..new.len() - tail + context_end];
+    if changed_old.is_empty() != changed_new.is_empty() {
+        // A trimmed pure insertion or deletion has exactly one hunk. The
+        // maximal common prefix/suffix and four-scalar context are already
+        // borrowed UTF-8 slices; avoid building char arrays, line matches
+        // and owned operation payloads just to render those slices again.
+        // The sequence limit counts scalars, not bytes. A smaller byte
+        // count proves the bound; otherwise count scalars exactly.
+        let limit = i32::MAX as usize;
+        if old_window
+            .len()
+            .checked_add(new_window.len())
+            .is_none_or(|n| n >= limit)
+            && old_window
+                .chars()
+                .count()
+                .checked_add(new_window.chars().count())
+                .is_none_or(|n| n >= limit)
+        {
+            return Err(Error::new(path, "text exceeds sequence index capacity"));
+        }
+        let mut result = String::new();
+        let offset = len(&old[..window_start]);
+        write_header(
+            &mut result,
+            offset,
+            len(old_window),
+            offset,
+            len(new_window),
+        );
+        for (op, text) in [
+            (' ', &old[window_start..head]),
+            ('-', changed_old),
+            ('+', changed_new),
+            (' ', &old[old.len() - tail..old.len() - tail + context_end]),
+        ] {
+            if !text.is_empty() {
+                write_op(&mut result, op, text);
+            }
+        }
+        return Ok(result);
+    }
+    let a: Vec<char> = old_window.chars().collect();
+    let b: Vec<char> = new_window.chars().collect();
     if a.len()
         .checked_add(b.len())
         .is_none_or(|n| n >= i32::MAX as usize)
