@@ -1,4 +1,7 @@
-use super::{guard, inverse_plan::invert_with_target};
+use super::{
+    guard,
+    inverse_plan::{invert_terminal_replace, invert_with_target},
+};
 use crate::{Error, JsonPatchApplyOptions, Patch, PatchOperation, apply_standard};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -10,6 +13,9 @@ pub fn invert_json_patch(left: &Value, patch: &Patch) -> Result<Patch, Error> {
     if validate_test_only(left, patch)? {
         return Ok(Patch(Vec::new()));
     }
+    if let Some(inverse) = invert_terminal_replace(left, patch, false)? {
+        return Ok(inverse);
+    }
     invert_with_target(left, patch).map(|(inverse, _)| inverse)
 }
 
@@ -19,6 +25,9 @@ pub fn invert_json_patch(left: &Value, patch: &Patch) -> Result<Patch, Error> {
 pub fn invert_json_patch_guarded(left: &Value, patch: &Patch) -> Result<Patch, Error> {
     if validate_test_only(left, patch)? {
         return Ok(Patch(Vec::new()));
+    }
+    if let Some(inverse) = invert_terminal_replace(left, patch, true)? {
+        return Ok(inverse);
     }
     let (inverse, right) = invert_with_target(left, patch)?;
     guard(right, inverse)
