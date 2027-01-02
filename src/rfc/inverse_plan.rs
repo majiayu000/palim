@@ -7,6 +7,72 @@ use json_patch::{
 use serde_json::{Value, json};
 use std::{borrow::Cow, fmt::Write};
 
+/// A terminal replacement after read-only guards does not need a private
+/// copy of the document. Its old value supplies the inverse, and its new
+/// value supplies the only guard if requested. More general histories still
+/// use sequential replay. Failed proofs also retain the ordinary error path.
+pub(super) fn invert_terminal_replace(
+    left: &Value,
+    patch: &Patch,
+    guarded: bool,
+) -> Result<Option<Patch>, Error> {
+    let Some((PatchOperation::Replace(edit), prefix)) = patch.0.split_last() else {
+        return Ok(None);
+    };
+    if !prefix
+        .iter()
+        .all(|op| matches!(op, PatchOperation::Test(_)))
+    {
+        return Ok(None);
+    }
+    delta::check_depth(left, 128)?;
+    for (index, op) in prefix.iter().enumerate() {
+        let PatchOperation::Test(test) = op else {
+            unreachable!()
+        };
+        crate::test_standard(left, test, index, 128)?;
+    }
+
+    // Inverse planning uses jsonptr, while json-patch replaces via
+    // serde_json::pointer_mut. Only bypass replay when both identify the
+    // very same existing slot. The path's parent is unaffected by replace.
+    let Some(old) = edit.path.resolve(left).ok() else {
+        return Ok(None);
+    };
+    if !left
+        .pointer(edit.path.as_str())
+        .is_some_and(|slot| std::ptr::eq(slot, old))
+    {
+        return Ok(None);
+    }
+    let target_depth = edit.path.as_str().bytes().filter(|b| *b == b'/').count();
+    let Some(remaining) = 128usize.checked_sub(target_depth) else {
+        return Ok(None);
+    };
+    if delta::measure_depth(&edit.value, remaining).is_err() {
+        return Ok(None);
+    }
+    let inverse = replacement(&edit.path, old);
+    if !guarded {
+        return Ok(Some(Patch(vec![inverse])));
+    }
+
+    // guard() would read this exact replacement from the patched document
+    // and then replay the inverse. Keep its payload normalization and depth
+    // proof, without copying the unrelated document or replaying either edit.
+    let PatchOperation::Replace(undo) = &inverse else {
+        unreachable!()
+    };
+    if delta::measure_depth(&undo.value, remaining).is_err() {
+        return Ok(None);
+    }
+    let test = PatchOperation::Test(json_patch::TestOperation {
+        path: edit.path.to_owned(),
+        value: crate::export::copy_addition(&edit.value),
+    });
+    Ok(Some(Patch(vec![test, inverse])))
+}
+
 pub(super) fn invert_with_target(left: &Value, patch: &Patch) -> Result<(Patch, Value), Error> {
     delta::check_depth(left, 128)?;
     let mut shadow = Cow::Borrowed(left);
