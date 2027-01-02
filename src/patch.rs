@@ -49,21 +49,48 @@ fn apply_borrowed(
         }
     }
     if let (Value::Object(source), Value::Object(edits)) = (left, change) {
-        if borrows_discarded_members(edits) {
-            return object_borrowed(source, edits, "", strict, fuzzy).map(Value::Object);
+        if let Some(depth) = borrowed_object_depth(source, edits) {
+            return object_borrowed(source, edits, "", strict, fuzzy, depth).map(Value::Object);
         }
     }
     apply_checked(left.clone(), change, strict, fuzzy)
 }
-fn borrows_discarded_members(edits: &Map<String, Value>) -> bool {
-    !delta::is_array(edits)
-        && edits
-            .values()
-            .any(|edit| match edit.as_array().map(Vec::as_slice) {
-                Some([_, _]) => true,
-                Some([_, zero, marker]) => zero == &json!(0) && marker == &json!(0),
-                _ => false,
-            })
+// Keep the direct-discard path unchanged. For a single-child object chain,
+// borrow only when a terminal edit discards a substantial existing string.
+// Return its depth to avoid repeating the scan during nested application.
+fn borrowed_object_depth(
+    mut source: &Map<String, Value>,
+    mut edits: &Map<String, Value>,
+) -> Option<usize> {
+    let mut depth = 0;
+    loop {
+        if delta::is_array(edits) {
+            return None;
+        }
+        if edits.iter().any(|(key, edit)| {
+            // Small descendant-only edits can be cheaper through owned
+            // application. Inspect only direct string payloads, never subtrees.
+            (depth == 0
+                || source
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| text.len() >= 64 * 1024))
+                && match edit.as_array().map(Vec::as_slice) {
+                    Some([_, _]) => true,
+                    Some([_, zero, marker]) => zero == &json!(0) && marker == &json!(0),
+                    _ => false,
+                }
+        }) {
+            return Some(depth);
+        }
+        if edits.len() != 1 {
+            return None;
+        }
+        let (key, edit) = edits.iter().next()?;
+        source = source.get(key)?.as_object()?;
+        edits = edit.as_object()?;
+        depth += 1;
+    }
 }
 
 fn object_borrowed(
@@ -72,7 +99,29 @@ fn object_borrowed(
     path: &str,
     strict: bool,
     fuzzy: Option<&crate::TextPatchOptions>,
+    descendant_depth: usize,
 ) -> Result<Map<String, Value>, Error> {
+    // A proven single-child chain needs no placeholder/removal when the
+    // original map also contains just that one existing object member.
+    if descendant_depth > 0 && source.len() == 1 && edits.len() == 1 {
+        if let (Some((key, Value::Object(child))), Some((edit_key, Value::Object(child_edits)))) =
+            (source.iter().next(), edits.iter().next())
+        {
+            if key == edit_key {
+                let value = object_borrowed(
+                    child,
+                    child_edits,
+                    &pointer(path, key),
+                    strict,
+                    fuzzy,
+                    descendant_depth - 1,
+                )?;
+                let mut result = Map::new();
+                result.insert(key.clone(), Value::Object(value));
+                return Ok(result);
+            }
+        }
+    }
     // Keep every original key slot until its edit is processed, just as
     // owned application does. Borrow changed values so discarded payloads
     // need no owned copy. This also applies to nested object edits.
@@ -89,8 +138,21 @@ fn object_borrowed(
         .collect();
     for (key, edit) in edits {
         let stored_key = result.remove_entry(key).map(|(key, _)| key);
-        if let Some(value) = apply_node(source.get(key), edit, &pointer(path, key), strict, fuzzy)?
-        {
+        let child_path = pointer(path, key);
+        let value = match (source.get(key), edit) {
+            (Some(Value::Object(child)), Value::Object(child_edits)) if descendant_depth > 0 => {
+                Some(Value::Object(object_borrowed(
+                    child,
+                    child_edits,
+                    &child_path,
+                    strict,
+                    fuzzy,
+                    descendant_depth - 1,
+                )?))
+            }
+            (current, _) => apply_node(current, edit, &child_path, strict, fuzzy)?,
+        };
+        if let Some(value) = value {
             result.insert(stored_key.unwrap_or_else(|| key.clone()), value);
         }
     }
@@ -154,8 +216,8 @@ fn apply_node(
         }
     }
     if let (Some(Value::Object(source)), Value::Object(edits)) = (left, change) {
-        if borrows_discarded_members(edits) {
-            return object_borrowed(source, edits, path, strict, fuzzy)
+        if let Some(depth) = borrowed_object_depth(source, edits) {
+            return object_borrowed(source, edits, path, strict, fuzzy, depth)
                 .map(|values| Some(Value::Object(values)));
         }
     }
